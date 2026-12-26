@@ -2,8 +2,7 @@ name = "cc-ephemeris"
 main = "worker/index.js"
 compatibility_date = "2026-12-01"
 
-# 用户决定直接使用正式域名 eph.bot-chat.eu.org，替换 NobleHost 入口。
-# 部署前先确认 KV 已有数据，避免切换后接口无数据。
+# 自定义域名
 routes = [
   { pattern = "eph.bot-chat.eu.org", custom_domain = true },
 ]
@@ -12,9 +11,8 @@ routes = [
 binding = "EPH_KV"
 id = "c00dd94e15464ce0bfe6e59386060ddb"
 
-# 原 FastAPI 版完整界面: public/ 为静态资源 (页面 HTML + /static/*),
-# Worker 只处理页面路由转发与 API。run_worker_first 确保 API 与页面
-# 路由先走 Worker, 不被静态资源吞掉; /static/* 直接由 assets 托管。
+# 静态资源: public/ 托管页面与 /static/*; run_worker_first 确保
+# 页面路由与 API 先走 Worker。
 [assets]
 directory = "./public"
 binding = "ASSETS"
@@ -29,3 +27,7 @@ run_worker_first = [
   "/valid/*",
   "/api/*",
 ]
+
+# 定时任务: 同步触发兜底 (每 15 分钟检查快照年龄) 与每月保活提交
+[triggers]
+crons = ["8,23,38,53 * * * *", "17 3 1 * *"]
