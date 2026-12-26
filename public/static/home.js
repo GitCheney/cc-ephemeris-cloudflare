@@ -9,7 +9,7 @@
 import {
   API, $, num, fmtBeijing, fmtIso, SYSTEM_NAMES,
   initDetailDialog, openDetail,
-} from './eph-detail.js?v=202612061315';
+} from './eph-detail.js?v=202612180010';
 
 const PAGE_SIZE = 50;
 
@@ -19,6 +19,7 @@ const state = {
   satellites: [],
   satSignature: '',   // 卫星集合指纹: 没变就不重建芯片, 免得定期刷新抢走焦点
   filters: {},
+  ephView: 'ALL',     // 星历类型视图: ALL 全部 / INAV 仅 INAV / FNAV 仅 FNAV
   nextSyncAt: null,   // 下次定时同步的 Unix 秒, 由 /api/v1/stats 的 sync 字段给出
 };
 
@@ -38,10 +39,16 @@ async function loadTiles() {
       fetchJSON('/valid/all.json'),
     ]);
 
-    $('tile-total').textContent = num(s.total);
-    const sysKeys = Object.keys(s.by_system || {});
+    // 总数为全量口径 (含 Galileo FNAV), 与默认「全部」视图一致
+    const allTotal = s.total_all != null ? s.total_all : s.total;
+    $('tile-total').textContent = num(allTotal);
+    const bySys = Object.assign({}, s.by_system || {});
+    // total 是主记录口径, 差值即 FNAV 副本条数 (全部属于 GAL)
+    const extra = Math.max(0, allTotal - (s.total || 0));
+    if (extra && bySys.GAL != null) bySys.GAL += extra;
+    const sysKeys = Object.keys(bySys);
     $('tile-total-note').textContent = sysKeys.length
-      ? sysKeys.map((k) => k + ' ' + num(s.by_system[k])).join(' · ')
+      ? sysKeys.map((k) => k + ' ' + num(bySys[k])).join(' · ')
       : '暂无数据';
 
     $('tile-sv').textContent = num(s.distinct_sv);
@@ -373,9 +380,10 @@ function renderSatellites(items) {
   empty.hidden = true;
   note.textContent = '共 ' + num(items.length) + ' 颗, 点任意一颗看它的历元历史与星历参数';
 
-  const signature = items.map((s) => s.sv).join(',');
+  const signature = state.ephView + '|' + items.map((s) => s.sv + (s.orbit || '') + JSON.stringify(s.by_type || {})).join(',');
   if (signature === state.satSignature) {
     markActiveChips();
+    updateTypeButtons();
     return;
   }
   state.satSignature = signature;
@@ -396,28 +404,137 @@ function renderSatellites(items) {
     title.textContent = SYSTEM_NAMES[sys] || sys;
     const count = document.createElement('span');
     count.className = 'sat-group-count';
-    count.textContent = list.length + ' 颗';
+    // 汇总 GAL 的 INAV/FNAV 条数, 供分组标题里的类型切换按钮使用
+    const typeSum = {};
+    list.forEach((it) => {
+      Object.entries(it.by_type || {}).forEach(([t, n]) => {
+        typeSum[t] = (typeSum[t] || 0) + n;
+      });
+    });
     title.appendChild(count);
+
+    // 每个星座分组标题都带切换按钮:
+    //   Galileo 按星历类型 (全部 / INAV星历 / FNAV星历);
+    //   其它星座按卫星轨道类型 (全部 / GEO星历 / MEO星历 / IGSO星历, 依据实际收录类型).
+    const sw = buildViewSwitch(sys, list, typeSum);
+    if (sw) title.appendChild(sw);
+
+    // 选中某星座的视图后, 该星座下方的 PRN 芯片只列对应类型的卫星
+    const visible = groupViewList(sys, list);
+    count.textContent = visible.length === list.length
+      ? list.length + ' 颗'
+      : visible.length + ' / ' + list.length + ' 颗';
 
     const chips = document.createElement('div');
     chips.className = 'sat-chips';
-    list.forEach((it) => {
+    visible.forEach((it) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'sat-chip';
       btn.dataset.sv = it.sv;
       btn.textContent = it.sv;
+      const bt = it.by_type || {};
+      const typePart = Object.keys(bt).length
+        ? '（' + Object.entries(bt).map(([t, n]) => t + ' ' + n + ' 条').join('，') + '）'
+        : '';
       const label = it.sv + ' · ' + (SYSTEM_NAMES[it.sys] || it.sys)
-        + ' · 共 ' + it.n + ' 条星历 · 最新历元 ' + fmtBeijing(it.latest_epoch_utc);
+        + (it.orbit ? ' · ' + it.orbit : '')
+        + ' · 共 ' + it.n + ' 条星历' + typePart + ' · 最新历元 ' + fmtBeijing(it.latest_epoch_utc);
       btn.title = label;
       btn.setAttribute('aria-label', label);
-      btn.addEventListener('click', () => openDetail(it.sv));
+      btn.addEventListener('click', () => openDetail(it.sv, openDetailOpts()));
       chips.appendChild(btn);
     });
 
     group.append(title, chips);
     wrap.appendChild(group);
   });
+  markActiveChips();
+  updateTypeButtons();
+}
+
+/** 构造某星座分组标题里的视图切换按钮 (全部 / 各星历类型) */
+function buildViewSwitch(sys, list, typeSum) {
+  const defs = [];
+  if (typeSum.INAV != null || typeSum.FNAV != null) {
+    // Galileo: 按星历类型区分 (INAV / FNAV)
+    const inavN = typeSum.INAV || 0;
+    const fnavN = typeSum.FNAV || 0;
+    defs.push(['ALL', '全部', `全部星历（INAV ${num(inavN)} 条 / FNAV ${num(fnavN)} 条）`]);
+    defs.push([`${sys}:INAV`, 'INAV星历', `只看 Galileo INAV（I/NAV）星历，共 ${num(inavN)} 条`]);
+    defs.push([`${sys}:FNAV`, 'FNAV星历', `只看 Galileo FNAV（F/NAV）星历，共 ${num(fnavN)} 条`]);
+  } else {
+    // 其它星座按卫星轨道类型划分子页签:
+    //   GPS / GLONASS 全 MEO -> 无子页签;
+    //   北斗 GEO / IGSO / MEO; QZSS、NavIC 只有 GEO / IGSO (NavIC 无 MEO 子页签).
+    const ORBIT_VIEWS = {
+      BDS: ['GEO', 'IGSO', 'MEO'],
+      QZSS: ['GEO', 'IGSO'],
+      NAVIC: ['GEO', 'IGSO'],
+    };
+    const orbitOrder = ORBIT_VIEWS[sys];
+    if (!orbitOrder) return null;
+    const orbitSum = {};
+    list.forEach((it) => {
+      if (!it.orbit || !orbitOrder.includes(it.orbit)) return;
+      orbitSum[it.orbit] = (orbitSum[it.orbit] || 0) + (it.n || 0);
+    });
+    const keys = orbitOrder.filter((o) => orbitSum[o] != null);
+    if (!keys.length) return null;
+    const name = SYSTEM_NAMES[sys] || sys;
+    const sumText = keys.map((o) => o + ' ' + num(orbitSum[o]) + ' 条').join(' / ');
+    defs.push(['ALL', '全部', `全部星历（${sumText}）`]);
+    keys.forEach((o) => {
+      defs.push([`${sys}:${o}`, o + '星历', `只看 ${name} ${o} 星历，共 ${num(orbitSum[o])} 条`]);
+    });
+  }
+
+  const sw = document.createElement('span');
+  sw.className = 'type-switch';
+  sw.setAttribute('role', 'group');
+  sw.setAttribute('aria-label', '星历类型');
+  defs.forEach(([view, label, tip]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.ephView = view;
+    b.textContent = label;
+    b.title = tip;
+    b.addEventListener('click', () => {
+      if (state.ephView === view) return;
+      setEphView(view);
+      loadEphemeris(true);
+    });
+    sw.appendChild(b);
+  });
+  return sw;
+}
+
+/** 卫星是否属于当前视图的类型 (轨道 GEO/MEO/IGSO 或星历类型 INAV/FNAV) */
+function satInKind(it, vkind) {
+  if (vkind === 'INAV' || vkind === 'FNAV') return !!(it.by_type || {})[vkind];
+  return it.orbit === vkind;
+}
+
+/** 某个星座分组在当前视图下实际要显示的卫星 */
+function groupViewList(sys, list) {
+  if (state.ephView === 'ALL') return list;
+  const [vsys, vkind] = state.ephView.split(':');
+  if (vsys !== sys || vkind === 'ALL') return list;
+  return list.filter((it) => satInKind(it, vkind));
+}
+
+/** 切换视图: 同步刷新卫星芯片; 若当前选中的卫星不在新视图内则清空卫星筛选 */
+function setEphView(view) {
+  if (state.ephView === view) return;
+  state.ephView = view;
+  const sv = $('f-sv').value;
+  if (sv && view !== 'ALL') {
+    const [vsys, vkind] = view.split(':');
+    const sat = state.satellites.find((s) => s.sv === sv);
+    if (sat && !(sat.sys === vsys && satInKind(sat, vkind))) $('f-sv').value = '';
+  }
+  renderSatellites(state.satellites);
+  updateTypeButtons();
   markActiveChips();
 }
 
@@ -451,8 +568,11 @@ function readFilters() {
 
 /** 把当前筛选同步到导出链接上 */
 function updateDownloadLinks() {
+  // JSON 导出保持原有接口 (不传类型筛选)
   const p = new URLSearchParams();
-  Object.entries(state.filters).forEach(([k, v]) => { if (v) p.set(k, v); });
+  ['sys', 'sv', 'from', 'to'].forEach((k) => {
+    if (state.filters[k]) p.set(k, state.filters[k]);
+  });
   const qs = p.toString();
   $('btn-json').href = API + '/export.json' + (qs ? '?' + qs : '');
 
@@ -479,6 +599,18 @@ async function loadEphemeris(resetOffset = false) {
 
   const params = new URLSearchParams();
   Object.entries(state.filters).forEach(([k, v]) => { if (v) params.set(k, v); });
+  // 视图: ALL=全部 (含 FNAV 副本); GAL:INAV/GAL:FNAV 按星历类型;
+  //       其它 Sys:ORBIT 同时限定星座与轨道类型 (GEO/MEO/IGSO)
+  params.set('include_secondary', 'true');
+  if (state.ephView !== 'ALL') {
+    const [vsys, vkind] = state.ephView.split(':');
+    if (vsys === 'GAL' && (vkind === 'INAV' || vkind === 'FNAV')) {
+      params.set('eph_type', vkind);
+    } else {
+      params.set('sys', vsys);
+      params.set('orbit', vkind);
+    }
+  }
   const [sortField, sortOrder] = ($('f-sort').value || 'received:desc').split(':');
   params.set('sort', sortField);
   params.set('order', sortOrder);
@@ -514,6 +646,20 @@ function identCell(it) {
   return '—';
 }
 
+function openDetailOpts() {
+  const [vsys, vkind] = state.ephView.split(':');
+  if (vsys === 'GAL' && (vkind === 'INAV' || vkind === 'FNAV')) {
+    return { includeSecondary: true, ephType: vkind };
+  }
+  return { includeSecondary: true };
+}
+
+function updateTypeButtons() {
+  document.querySelectorAll('.type-switch button[data-eph-view]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.ephView === state.ephView));
+  });
+}
+
 function renderTable(items) {
   const tbody = $('eph-table').querySelector('tbody');
   tbody.textContent = '';
@@ -530,6 +676,7 @@ function renderTable(items) {
     const cells = [
       ['', it.sv],
       ['', it.sys],
+      ['type', it.eph_type || '—'],
       ['time', fmtBeijing(it.epoch_utc)],
       ['num', weekToe],
       // GLONASS 没有 IODE (ICD 里只有 tb, 而 tb 与历元一一对应, 列出来是重复信息),
@@ -551,7 +698,7 @@ function renderTable(items) {
     const first = tr.querySelector('td');
     first.style.cursor = 'pointer';
     first.title = '查看 ' + it.sv + ' 的历元历史与星历参数';
-    first.addEventListener('click', () => openDetail(it.sv));
+    first.addEventListener('click', () => openDetail(it.sv, openDetailOpts()));
     tbody.appendChild(tr);
   });
 
@@ -565,8 +712,14 @@ function renderTable(items) {
 function initFilters() {
   $('btn-query').addEventListener('click', () => loadEphemeris(true));
   $('f-sort').addEventListener('change', () => loadEphemeris(true));
-  $('f-sys').addEventListener('change', () => loadEphemeris(true));
-  $('f-sv').addEventListener('change', () => { markActiveChips(); loadEphemeris(true); });
+  $('f-sys').addEventListener('change', () => {
+    setEphView('ALL');
+    loadEphemeris(true);
+  });
+  $('f-sv').addEventListener('change', () => {
+    setEphView('ALL');
+    loadEphemeris(true);
+  });
   $('btn-clear-sv').addEventListener('click', () => {
     $('f-sv').value = '';
     markActiveChips();
@@ -575,10 +728,10 @@ function initFilters() {
   $('btn-reset').addEventListener('click', () => {
     $('f-sys').value = '';
     $('f-sv').value = '';
+    setEphView('ALL');
     $('f-from').value = '';
     $('f-to').value = '';
     $('f-sort').value = 'received:desc';
-    markActiveChips();
     loadEphemeris(true);
   });
   $('btn-prev').addEventListener('click', () => {

@@ -8,9 +8,13 @@
  * /valid/all.json 取每星最新有效星历 params, 用与 orbit.py 完全相同
  * 的算法 (Kepler ICD + GLONASS 惯性系 RK4) 在本地算出同形状 JSON。
  *
- * 与原版的差异 (快照只有每星最新一条有效星历, 无历史库):
+ * Galileo 双存 INAV/FNAV: valid 文档 items 为主记录 (GAL 为 INAV),
+ * FNAV 最新一条内嵌在 secondary_items; ephemeris 列表/详情按原版
+ * query_records 口径处理 include_secondary / eph_type / orbit 参数。
+ *
+ * 与原版的差异 (快照只有每星每类型最新一条有效星历, 无历史库):
  *   - positions 只含有效星 (原版含已过期星并标 stale=true);
- *   - ephemeris 列表/详情只有每星最新一条 (原版为历史记录分页)。
+ *   - ephemeris 列表/详情只有每星每类型最新一条 (原版为历史记录分页)。
  */
 (function () {
   'use strict';
@@ -317,7 +321,43 @@
     return copy;
   }
 
-  function buildEphemerisList(items, q) {
+  // 卫星轨道类型 GEO/IGSO/MEO (store.orbit_class 移植)
+  function orbitClass(sys, params) {
+    if (sys === 'GLO') return 'MEO';
+    var sa = Number(params && params.sqrt_a) || 0;
+    if (sa <= 0) return 'MEO';
+    var aKm = (sa * sa) / 1000;
+    if (aKm >= 35000) {
+      var incl = (Number(params && params.i0) || 0) * 180 / Math.PI;
+      return incl < 15 ? 'GEO' : 'IGSO';
+    }
+    return 'MEO';
+  }
+
+  function truthyParam(v) {
+    return ['1', 'true', 'yes', 'on'].indexOf(String(v).toLowerCase()) >= 0;
+  }
+
+  // 与原版 query_records 一致的取数口径: 默认只含主记录;
+  // include_secondary=true 连同 GAL FNAV; eph_type/orbit 精确筛选。
+  function ephemerisRows(items, secondary, q) {
+    var ephType = (q.get('eph_type') || '').toUpperCase() || null;
+    var orbit = (q.get('orbit') || '').toUpperCase() || null;
+    var rows = (truthyParam(q.get('include_secondary')) || ephType)
+      ? items.concat(secondary || [])
+      : items.slice();
+    if (ephType) {
+      rows = rows.filter(function (it) { return (it.eph_type || '') === ephType; });
+    }
+    if (orbit) {
+      rows = rows.filter(function (it) {
+        return orbitClass(it.sys, it.params) === orbit;
+      });
+    }
+    return rows;
+  }
+
+  function buildEphemerisList(items, q, secondary) {
     var sysNorm = normalizeSys(q.get('sys'));
     var sv = q.get('sv');
     var from = parseTimeParam(q.get('from'));
@@ -326,7 +366,7 @@
     var offset = Math.max(0, parseInt(q.get('offset') || '0', 10) || 0);
     var sort = q.get('sort') || 'received';
     var order = q.get('order') || 'desc';
-    var rows = items.filter(function (it) {
+    var rows = ephemerisRows(items, secondary, q).filter(function (it) {
       if (sysNorm && it.sys !== sysNorm) return false;
       if (sv && it.sv !== sv) return false;
       if (from != null && it.epoch_utc < from) return false;
@@ -346,8 +386,15 @@
     };
   }
 
-  function buildEphemerisBySv(items, sv, q) {
-    var rows = items.filter(function (it) { return it.sv === sv; });
+  function buildEphemerisBySv(items, sv, q, secondary) {
+    var rows = ephemerisRows(items, secondary, q)
+      .filter(function (it) { return it.sv === sv; });
+    var sortKey = q.get('sort') === 'epoch' ? 'epoch_utc' : 'last_seen_at';
+    var dir = (q.get('order') || 'desc').toLowerCase() === 'asc' ? 1 : -1;
+    rows.sort(function (a, b) {
+      var d = a[sortKey] < b[sortKey] ? -1 : a[sortKey] > b[sortKey] ? 1 : 0;
+      return d * dir;
+    });
     if (!rows.length) return null;
     var limit = Math.min(1000, Math.max(1, parseInt(q.get('limit') || '100', 10) || 100));
     var offset = Math.max(0, parseInt(q.get('offset') || '0', 10) || 0);
@@ -372,6 +419,7 @@
     trackPoints: trackPoints, groundTrackPoints: groundTrackPoints,
     buildPositions: buildPositions, buildSkyplot: buildSkyplot,
     buildTracks: buildTracks, buildEphemerisList: buildEphemerisList,
+    orbitClass: orbitClass, ephemerisRows: ephemerisRows,
     buildEphemerisBySv: buildEphemerisBySv,
   };
   if (typeof module !== 'undefined' && module.exports) {
@@ -391,7 +439,9 @@
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
-      .then(function (doc) { return doc.items || []; })
+      .then(function (doc) {
+        return { items: doc.items || [], secondary: doc.secondary_items || [] };
+      })
       .catch(function (e) { cache.promise = null; throw e; });
     return cache.promise;
   }
@@ -419,7 +469,9 @@
       || path === '/api/v1/ephemeris'
       || /^\/api\/v1\/ephemeris\/[^/]+$/.test(path);
     if (!handled) return nativeFetch(input, init);
-    return loadItems().then(function (items) {
+    return loadItems().then(function (loaded) {
+      var items = loaded.items;
+      var secondary = loaded.secondary;
       var q = url.searchParams;
       var atTs = parseTimeParam(q.get('at')) || Math.floor(Date.now() / 1000);
       if (path === '/api/v1/orbit/positions') return jsonResponse(buildPositions(items, atTs));
@@ -431,9 +483,9 @@
       }
       if (path === '/api/v1/orbit/tracks') return jsonResponse(buildTracks(items, atTs, false));
       if (path === '/api/v1/orbit/ground-tracks') return jsonResponse(buildTracks(items, atTs, true));
-      if (path === '/api/v1/ephemeris') return jsonResponse(buildEphemerisList(items, q));
+      if (path === '/api/v1/ephemeris') return jsonResponse(buildEphemerisList(items, q, secondary));
       var sv = decodeURIComponent(path.split('/').pop());
-      var doc = buildEphemerisBySv(items, sv, q);
+      var doc = buildEphemerisBySv(items, sv, q, secondary);
       if (!doc) return jsonResponse({ detail: '未找到卫星: ' + sv }, 404);
       return jsonResponse(doc);
     });

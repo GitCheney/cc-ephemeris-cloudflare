@@ -267,7 +267,7 @@ async function writeClipboard(text) {
   document.body.removeChild(ta);
 }
 
-export async function openDetail(sv) {
+export async function openDetail(sv, options = {}) {
   const dialog = $('sv-dialog');
   const token = detailToken + 1;
   detailToken = token;
@@ -277,10 +277,17 @@ export async function openDetail(sv) {
   renderDetail();
   if (dialog && !dialog.open) dialog.showModal();
 
+  // 默认只取主记录; options.includeSecondary=true 时连 FNAV 一起取
+  // (首页「全部」视图), ephType 则进一步限定只取 INAV 或只取 FNAV
+  const qs = new URLSearchParams();
+  if (options.includeSecondary || options.ephType) qs.set('include_secondary', 'true');
+  if (options.ephType) qs.set('eph_type', options.ephType);
+  const query = qs.toString() ? `&${qs}` : '';
+
   let next;
   try {
     const data = await fetchJSON(
-      `${API}/ephemeris/${encodeURIComponent(sv)}?limit=${EPOCH_LIMIT}`,
+      `${API}/ephemeris/${encodeURIComponent(sv)}?limit=${EPOCH_LIMIT}${query}`,
     );
     next = {
       sv,
@@ -330,7 +337,14 @@ function renderDetailSummary() {
     (acc, it) => (it.last_seen_at > acc ? it.last_seen_at : acc), '',
   );
 
-  const parts = [`PRN ${head.prn}`, `收录 ${num(state.total)} 条`];
+  const typeCount = {};
+  state.items.forEach((it) => {
+    if (it.eph_type) typeCount[it.eph_type] = (typeCount[it.eph_type] || 0) + 1;
+  });
+  const typeNote = Object.keys(typeCount).length
+    ? '（' + Object.entries(typeCount).map(([t, n]) => t + ' ' + n).join(' / ') + '）'
+    : '';
+  const parts = [`PRN ${head.prn}`, `收录 ${num(state.total)} 条${typeNote}`];
   if (state.total > state.items.length) parts.push(`下列最近 ${state.items.length} 条`);
   parts.push(`最近接收 ${fmtIso(latestSeen)}`);
   if (head.source) parts.push('来源 IGS网络');
@@ -355,10 +369,23 @@ function renderEpochList() {
     btn.type = 'button';
     btn.className = 'epoch-chip';
     // "YYYY-MM-DD HH:MM:SS" 取中间那段 -> "MM-DD HH:MM" (北京时间)
-    btn.textContent = fmtBeijing(item.epoch_utc).slice(5, 16);
+    const chipTime = fmtBeijing(item.epoch_utc).slice(5, 16);
+    btn.textContent = '';
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'epoch-time';
+    timeSpan.textContent = chipTime;
+    btn.appendChild(timeSpan);
+    if (item.eph_type) {
+      const typeSpan = document.createElement('span');
+      typeSpan.className = 'epoch-type';
+      typeSpan.textContent = item.eph_type;
+      btn.appendChild(typeSpan);
+    }
     // 历元有两个口径: 页面显示 epoch_utc 转北京时间, RINEX 里写的是系统本地读数,
     // 两者差一个时基偏移 (GPS 差 18 s)
-    btn.title = `${fmtBeijing(item.epoch_utc)} 北京时间　·　RINEX 历元 `
+    btn.title = `${fmtBeijing(item.epoch_utc)} 北京时间`
+      + (item.eph_type ? `　·　${item.eph_type}` : '')
+      + '　·　RINEX 历元 '
       + `${fmtUnix(item.sys_epoch_unix)}　·　`
       + (item.iode != null ? `IODE ${item.iode}`
         : `k ${(item.params || {}).freq_num ?? '—'}`);
@@ -456,8 +483,11 @@ function renderParams() {
 
   if (copyBtn) copyBtn.hidden = false;
 
-  // 标题右侧标出当前参数表对应的历元, 切换芯片时一眼能确认看的是哪一条
-  if (stamp) stamp.textContent = fmtBeijing(item.epoch_utc);
+  // 标题右侧标出当前参数表对应的历元与类型, 切换芯片时一眼能确认看的是哪一条
+  if (stamp) {
+    stamp.textContent = fmtBeijing(item.epoch_utc)
+      + (item.eph_type ? ` · ${item.eph_type}` : '');
+  }
 
   const groups = PARAM_GROUPS[item.sys] || PARAM_GROUPS.GPS;
   const params = item.params || {};
