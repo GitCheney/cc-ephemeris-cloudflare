@@ -51,6 +51,28 @@ def build_snapshot(store, valid_mod, conn, sync_result: dict) -> dict[str, dict]
     # KV 免费写入 1,000 次/天：只写 5 个 key（5×96=480 次/天），
     # 分系统 valid 文档由 Worker 从 valid:all 内存过滤生成。
     valid_all = valid_mod.build_valid_doc(conn, at=now)
+
+    # Galileo 双存 INAV/FNAV（私有仓 2026-12-18 起）：valid 文档 items
+    # 仍是主记录口径（每星一条、GAL 为 INAV，count 不含 FNAV 副本，
+    # 与原版 /valid/all.json 一致）；FNAV 最新一条内嵌为
+    # secondary_items，供首页类型切换 / ephemeris include_secondary /
+    # RINEX 双类型导出使用。内嵌而非新增 KV key，写入量保持 480 次/天。
+    secondary: list[dict] = []
+    latest_all_types = getattr(store, "latest_per_sv_all_types", None)
+    if latest_all_types is not None:
+        thresholds = valid_all["filter"]["stale_seconds_by_system"]
+        for rec in latest_all_types(conn):
+            if rec.get("eph_type") != "FNAV":
+                continue
+            age = now - rec["epoch_utc"]
+            if age > thresholds.get(rec["sys"], 14400):
+                continue
+            item = store.record_to_api(rec)
+            item["age_seconds"] = age
+            item["stale"] = False
+            secondary.append(item)
+    valid_all["secondary_items"] = secondary
+    valid_all["secondary_count"] = len(secondary)
     docs["valid:all"] = valid_all
 
     by_system: dict[str, int] = {}
@@ -80,6 +102,7 @@ def build_snapshot(store, valid_mod, conn, sync_result: dict) -> dict[str, dict]
         "generated_at_unix": now,
         "valid_count": valid_all["count"],
         "valid_by_system": by_system,
+        "secondary_count": len(secondary),
         "keys": sorted(docs.keys()),
     }
     return docs
@@ -162,6 +185,7 @@ def main() -> int:
         path.write_text(json.dumps(doc, ensure_ascii=False, indent=1),
                         encoding="utf-8")
     print(f"[export] valid={docs['valid:all']['count']} "
+          f"secondary={docs['valid:all'].get('secondary_count', 0)} "
           f"by_system={docs['meta']['valid_by_system']}")
 
     if args.upload_kv:
