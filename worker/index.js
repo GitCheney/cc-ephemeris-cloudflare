@@ -71,17 +71,25 @@ function refreshValidDoc(doc, nowUnix) {
   if (!doc || !Array.isArray(doc.items)) return doc;
   const thresholds = doc.filter?.stale_seconds_by_system || {};
   const fallback = doc.filter?.stale_seconds || 14400;
-  const items = [];
-  for (const item of doc.items) {
-    const age = nowUnix - item.epoch_utc;
-    const threshold = thresholds[item.sys] ?? fallback;
-    if (age > threshold) continue;
-    items.push({ ...item, age_seconds: age, stale: false });
-  }
+  const refreshList = (list) => {
+    const out = [];
+    for (const item of list || []) {
+      const age = nowUnix - item.epoch_utc;
+      const threshold = thresholds[item.sys] ?? fallback;
+      if (age > threshold) continue;
+      out.push({ ...item, age_seconds: age, stale: false });
+    }
+    return out;
+  };
+  const items = refreshList(doc.items);
+  // Galileo FNAV 副本 (内嵌于 valid 文档, 不计入 count)
+  const secondary = refreshList(doc.secondary_items);
   return {
     ...doc,
     count: items.length,
     items,
+    secondary_items: secondary,
+    secondary_count: secondary.length,
     filter: { ...doc.filter, at: nowUnix },
   };
 }
@@ -110,6 +118,35 @@ function parseTimeParam(value) {
 
 function truthy(value) {
   return ["1", "true", "yes", "on"].includes(String(value).toLowerCase());
+}
+
+// 卫星轨道类型 GEO/IGSO/MEO (store.orbit_class 移植): a>=35000km 且
+// 倾角<15° 为 GEO, 同步高度其余为 IGSO, 其它 MEO; GLO 恒 MEO。
+function orbitClass(sys, params) {
+  if (sys === "GLO") return "MEO";
+  const sa = Number(params?.sqrt_a) || 0;
+  if (sa <= 0) return "MEO";
+  const aKm = (sa * sa) / 1000;
+  if (aKm >= 35000) {
+    const incl = (Number(params?.i0) || 0) * 180 / Math.PI;
+    return incl < 15 ? "GEO" : "IGSO";
+  }
+  return "MEO";
+}
+
+// ephemeris 列表取数口径 (与原版 query_records 一致): 默认只含主记录;
+// include_secondary=true 连同 GAL FNAV 一起; eph_type 按 INAV/FNAV 筛;
+// orbit 按 GEO/IGSO/MEO 筛。快照只有每星每类型最新一条, 无历史。
+function ephemerisRows(doc, q) {
+  const includeSecondary = truthy(q.get("include_secondary"));
+  const ephType = (q.get("eph_type") || "").toUpperCase() || null;
+  const orbit = (q.get("orbit") || "").toUpperCase() || null;
+  let rows = (includeSecondary || ephType)
+    ? [...doc.items, ...(doc.secondary_items || [])]
+    : [...doc.items];
+  if (ephType) rows = rows.filter((it) => (it.eph_type || "") === ephType);
+  if (orbit) rows = rows.filter((it) => orbitClass(it.sys, it.params) === orbit);
+  return rows;
 }
 
 // GitHub Actions cron 为 UTC 每小时 3/18/33/48 分 (sync.yml), 据此推算下次同步,
@@ -287,7 +324,9 @@ function recordsToRinex(records, nowUnix) {
       lines.push([params.idot, params.l2_codes, rec.week, params.l2_pflag]);
       lines.push([params.ura, params.health, params.tgd, params.iodc]);
     } else if (rec.sys === "GAL") {
-      lines.push([params.idot, 258, rec.week, 0]);
+      // Data sources: INAV=517(0x205), FNAV=258(0x102), 与 rinex.py 一致
+      const srcCode = (rec.eph_type === "FNAV" || params.data_source === "FNAV") ? 258 : 517;
+      lines.push([params.idot, srcCode, rec.week, 0]);
       lines.push([params.ura, params.health, params.bgd_e5a, params.bgd_e5b]);
     } else if (rec.sys === "QZSS" || rec.sys === "NAVIC") {
       lines.push([params.idot, null, rec.week, null]);
@@ -363,10 +402,14 @@ async function handleRequest(request, env) {
       if (!refreshed) return jsonResponse({ detail: "数据尚未生成" }, 503);
       if (sys === "all") return jsonResponse(refreshed);
       const items = refreshed.items.filter((i) => i.sys === sys);
+      const secondary = (refreshed.secondary_items || [])
+        .filter((i) => i.sys === sys);
       return jsonResponse({
         ...refreshed,
         count: items.length,
         items,
+        secondary_items: secondary,
+        secondary_count: secondary.length,
         filter: { ...refreshed.filter, sys },
       });
     }
@@ -421,11 +464,15 @@ async function handleRequest(request, env) {
       const to = parseTimeParam(q.get("to"));
       const limit = Math.min(1000, Math.max(1, parseInt(q.get("limit") || "100", 10) || 100));
       const offset = Math.max(0, parseInt(q.get("offset") || "0", 10) || 0);
-      const rows = refreshed.items.filter((it) =>
+      const rows = ephemerisRows(refreshed, q).filter((it) =>
         (!sys || it.sys === sys)
         && (!sv || it.sv === sv)
         && (from == null || it.epoch_utc >= from)
         && (to == null || it.epoch_utc <= to));
+      const sortKey = q.get("sort") === "epoch" ? "epoch_utc" : "last_seen_at";
+      const dir = (q.get("order") || "desc").toLowerCase() === "asc" ? 1 : -1;
+      rows.sort((a, b) => (a[sortKey] < b[sortKey] ? -1
+        : a[sortKey] > b[sortKey] ? 1 : 0) * dir);
       const page = rows.slice(offset, offset + limit).map(
         ({ age_seconds, stale, ...rest }) => rest,
       );
@@ -446,10 +493,14 @@ async function handleRequest(request, env) {
       const rows = refreshed.items.filter((it) =>
         (!sys || it.sys === sys) && (!sv || it.sv === sv));
       if (q.get("valid") != null && truthy(q.get("valid"))) {
+        const secondary = (refreshed.secondary_items || []).filter((it) =>
+          (!sys || it.sys === sys) && (!sv || it.sv === sv));
         return jsonResponse({
           ...refreshed,
           count: rows.length,
           items: rows,
+          secondary_items: secondary,
+          secondary_count: secondary.length,
           filter: { ...refreshed.filter, sys, sv },
         });
       }
@@ -479,13 +530,15 @@ async function handleRequest(request, env) {
       const sv = q.get("sv");
       const from = parseTimeParam(q.get("from"));
       const to = parseTimeParam(q.get("to"));
-      const rows = refreshed.items
+      // RINEX 导出同时包含 GAL INAV 与 FNAV (与原版一致)
+      const rows = [...refreshed.items, ...(refreshed.secondary_items || [])]
         .filter((it) => (!sys || it.sys === sys)
           && (!sv || it.sv === sv)
           && (from == null || it.epoch_utc >= from)
           && (to == null || it.epoch_utc <= to))
         .sort((a, b) => (a.epoch_utc - b.epoch_utc)
-          || (a.sv < b.sv ? -1 : a.sv > b.sv ? 1 : 0));
+          || (a.sv < b.sv ? -1 : a.sv > b.sv ? 1 : 0)
+          || ((a.eph_type || "") < (b.eph_type || "") ? -1 : 1));
       return textResponse(recordsToRinex(rows, nowUnix), "brdc_last.rnx");
     }
 
