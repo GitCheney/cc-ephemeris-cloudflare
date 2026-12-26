@@ -1,138 +1,115 @@
-# CC广播星历服务 Cloudflare + GitHub 部署方案
+# CC广播星历服务
 
-免绑卡、长期免费的公开托管方案：GitHub Actions 定时抓取解析，
-Cloudflare Workers + KV 对外分发。替代 NobleHost / 本地 exe 的常驻进程形态。
-界面与原 FastAPI 版一致（总览 / 有效星历 / 星空图 / 卫星地图 / 三维地球），
-前端已同步私有仓 main 2026-12-18 版（Galileo INAV/FNAV 双存、
-各星座星历类型/轨道类型子页签）。
+CC广播星历服务提供 GPS、北斗（BDS）、Galileo、GLONASS、QZSS、NavIC 六大卫星导航系统的广播星历数据服务。系统定时从 BKG（德国联邦测绘与大地测量局）IGS 数据中心同步广播星历，经解析、有效性判定后对外提供 Web 界面与 JSON 接口。
+
+在线服务：https://eph.bot-chat.eu.org/
+
+## 功能
+
+- **星历总览**：各系统有效星历数量、同步状态与卫星列表，支持按星历类型（Galileo INAV/FNAV）与轨道类型（北斗 GEO/IGSO/MEO、QZSS/NavIC GEO/IGSO）筛选。
+- **有效星历**：每颗卫星最新一条有效星历的完整参数，含历元、健康状态与星历年龄。
+- **星空图**：按观测站位置计算卫星方位角与高度角。
+- **卫星地图**：卫星星下点位置与地面轨迹。
+- **三维地球**：卫星空间分布与轨道可视化。
+- **数据接口**：JSON 格式星历数据、RINEX 3.04 NAV 文件下载、B4-JSON 星历加注帧。
+
+## 数据说明
+
+数据源为 BKG 发布的实时广播星历文件 `brdc_last.rnx.Z`，NavIC 星历由 BKG 日文件 `BRDC00WRD_S` 补充。每 15 分钟同步一次。
+
+有效星历判定规则：每颗卫星取最新一条星历，按星历年龄判定是否过期，不按健康标志位过滤。各系统过期阈值如下：
+
+| 系统 | 过期阈值 |
+|---|---|
+| GPS | 14400 秒 |
+| BDS | 7200 秒 |
+| Galileo | 14400 秒 |
+| GLONASS | 3600 秒 |
+| QZSS | 14400 秒 |
+| NavIC | 14400 秒 |
+
+Galileo 星历同时收录 INAV 与 FNAV 两种类型。有效星历统计以 INAV 为主记录口径，FNAV 副本通过接口参数 `include_secondary=true` 获取；RINEX 导出同时包含两种类型，Data sources 分别为 517（INAV）与 258（FNAV）。
+
+## 接口
+
+| 路径 | 说明 |
+|---|---|
+| `/valid/all.json` | 全部有效星历 |
+| `/valid/{gps,bds,gal,glo,qzss,navic}.json` | 分系统有效星历 |
+| `/api/v1/health` | 服务状态、有效星历计数、数据生成时间 |
+| `/api/v1/stats` | 星历统计（含各系统与类型计数） |
+| `/api/v1/systems` | 各系统卫星清单与轨道分类 |
+| `/api/v1/ephemeris` | 星历列表，支持 `sys`、`sv`、`eph_type`、`orbit`、`include_secondary` 参数 |
+| `/api/v1/ephemeris/{sv}` | 单颗卫星星历详情 |
+| `/api/v1/export.json` | 星历数据导出 |
+| `/api/v1/rinex/nav` | RINEX 3.04 NAV 文件下载 |
+| `/api/v1/b4`、`/api/v1/b4_all`、`/api/v1/b4_gps`、`/api/v1/b4_bds`、`/api/v1/b4_glo`、`/api/v1/b4_gal` | B4-JSON 星历加注帧 |
+| `/api/v1/sync/status` | 最近一次同步状态 |
+
+接口响应为 JSON，允许跨域访问（`Access-Control-Allow-Origin: *`）。
 
 ## 架构
 
-```text
-BKG brdc_last.rnx.Z + BRDC00WRD 日文件 (NavIC)
-        │  每 15 分钟 (cron 3,18,33,48 分 UTC)
-        ▼
-GitHub Actions (公开仓, 标准 runner 不计费)
-  ├─ 用 PAT 拉取私有仓 GitCheney/broadcast-ephemeris-service 源码
-  ├─ sync_once() 拉取 + 解析 + 入临时 SQLite
-  ├─ export_snapshot.py 生成 JSON 快照
-  └─ Cloudflare API 批量写入 Workers KV (5 个 key)
-        ▼
-Cloudflare Worker + Static Assets (public/)
-  ├─ / /orbit /skyplot /azEl /map /valid   原版页面 (assets 托管)
-  ├─ /static/*                             原版 JS/CSS/Three.js/世界地图数据
-  ├─ /valid/all.json 及分系统 JSON          全部有效星历 (与 FastAPI 版同形状)
-  ├─ /api/v1/health|stats|systems          快照状态 (health 补齐原版字段)
-  ├─ /api/v1/ephemeris                     每星最新一条 + 过滤分页
-  ├─ /api/v1/export.json                   导出 JSON (valid=1 同 valid 文档)
-  ├─ /api/v1/rinex/nav                     RINEX 3.04 NAV 下载 (Worker 格式化)
-  ├─ /api/v1/b4*                           B4-JSON 加注帧 (Worker 格式化)
-  └─ /api/v1/sync/status                   同步状态 (由 health 快照拼装)
-浏览器端 (public/static/cf-shim.js, orbit.py 的 JS 移植)
-  └─ 拦截页面 fetch 计算 orbit/positions、skyplot、orbit/tracks、
-     orbit/ground-tracks、ephemeris 列表/详情 (含位置外推)
-```
-
-计算型 API 放浏览器端的原因：Workers 免费档 CPU 10 ms/请求，
-131 颗星整周期轨迹本地实测约 64–74 ms，必超限；浏览器端从
-`/valid/all.json` 取 params 用同一算法计算，不占 Worker CPU。
-RINEX/B4/export 是纯文本格式化，本地实测 131 星约 1–5 ms，
-留在 Worker 并加 Cache API 边缘缓存 60 秒。
-
-## 文件清单
+系统采用批处理与静态分发分离的架构，无常驻进程：
 
 ```text
-wrangler.toml                  Worker + KV + [assets] 配置 (run_worker_first)
-worker/index.js                页面路由转发、KV 薄 API、export/RINEX/B4 格式化
-public/index.html              总览页 (原 templates/index.html)
-public/orbit.html              三维地球页 (原 templates/orbit.html)
-public/skyplot.html            星空图页 (原 templates/skyplot.html, /azEl 别名)
-public/map.html                卫星地图页 (原 templates/map.html)
-public/valid.html              有效星历页 (原 templates/valid.html, 表格改浏览器渲染)
-public/static/*.js|css         原版 static/ 全量 (boot-sync.js 除外, 见下)
-public/static/data/world-land.js
-public/static/vendor/three.module.min.js
-public/static/cf-shim.js       新增: orbit.py JS 移植 + fetch 拦截计算
-public/static/cf-valid.js      新增: 有效星历表格浏览器端渲染
-scripts/export_snapshot.py     Actions 快照导出 + KV 上传
-.github/workflows/sync.yml     每 15 分钟同步 workflow
+BKG 广播星历文件
+      │  每 15 分钟
+      ▼
+GitHub Actions 定时任务
+  数据拉取 → 星历解析 → 有效性判定 → 生成 JSON 快照
+      │
+      ▼
+Cloudflare Workers KV（快照存储）
+      │
+      ▼
+Cloudflare Worker（接口分发） + Static Assets（Web 界面）
+      │
+      ▼
+https://eph.bot-chat.eu.org/
 ```
 
-注意：`public/` 下的原版前端代码会随公开仓公开。星历解析、同步、
-存储等后端源码仍只在私有仓，Actions 运行时用 PAT 只读拉取。
+- **数据同步**：GitHub Actions 每 15 分钟执行 `scripts/export_snapshot.py`，拉取 BKG 星历文件，调用星历解析模块生成快照，写入 Workers KV。同步失败或有效星历为零时不覆盖已有快照，接口继续返回上一份可用数据。
+- **快照存储**：KV 中保存 5 个键（`valid:all`、`health`、`meta`、`stats`、`systems`），分系统文档由 Worker 在内存中过滤生成。Galileo FNAV 副本内嵌于有效星历文档的 `secondary_items` 字段。
+- **接口分发**：Worker 读取 KV 快照返回接口数据，并按当前时刻重算星历年龄、剔除刚过期的卫星；快照年龄超过 3600 秒时健康检查返回 `degraded` 状态。
+- **轨道计算**：卫星位置、方位角/高度角与轨迹由浏览器端根据星历参数实时计算（开普勒星历算法与 GLONASS 数值积分），不占用服务端计算资源。
 
-## 为什么公开仓 + 私有源码
+## 目录结构
 
-- GitHub 公开仓 Actions 标准 runner 不计费分钟；私有仓每月 2000 分钟，
-  15 分钟一次约 2880 次/月，不够。
-- 解析源码留在私有仓；公开仓放 workflow、导出脚本、Worker 与前端代码。
-- 公开仓的 Actions 日志公开可见。日志只打印同步状态和计数，
-  不打印密钥；星历数据本身是公开数据。
+```text
+wrangler.toml               Worker、KV 与静态资源配置
+worker/index.js             接口分发与数据格式化
+public/                     Web 界面页面
+public/static/              界面脚本与样式
+scripts/export_snapshot.py  数据同步与快照导出
+.github/workflows/sync.yml  定时同步任务
+```
 
-## 免费额度核对 (2026-12)
+## 部署
 
-| 资源 | 免费额度 | 本方案用量 |
-|---|---|---|
-| GitHub Actions (公开仓) | 标准 runner 不计费 | 96 次/天, 每次约 1–2 分钟 |
-| Workers 请求 | 100,000 次/天 | 公开 API 流量内 |
-| Workers CPU | 10 ms/请求 | 只读 KV + 格式化, 重路由边缘缓存 60 秒 |
-| KV 存储 | 1 GB | 快照约几百 KB |
-| KV 写入 | 1,000 次/天 | 5 key × 96 次 = 480 次/天 |
-| KV 读取 | 100,000 次/天 | 每次请求 1 次 |
-| Static Assets | 免费档含静态资源托管 | public/ 约 1.3 MB |
+### 前置条件
 
-KV 只写 5 个 key（valid:all / health / meta / stats / systems），
-分系统 valid 文档由 Worker 从 valid:all 内存过滤生成。
-Galileo FNAV 副本不新增 key：内嵌在 valid 文档的 `secondary_items`
-（`count` 仍为主记录口径、GAL 为 INAV，与原版 /valid/all.json 一致），
-写入量保持 480 次/天。
+- Cloudflare 账号，已创建 Workers KV namespace 并绑定自定义域名。
+- GitHub 仓库，已配置 Actions Secrets（见下表）。
 
-## 部署步骤
+### 配置项
 
-已上线状态：公开仓 `GitCheney/cc-ephemeris-cloudflare`、Secrets、
-KV namespace、Workers Builds 与 `eph.bot-chat.eu.org` 自定义域名
-均已配置。更新界面/API 时把本目录文件推到公开仓 main 分支，
-Workers Builds 自动 `npx wrangler deploy`（含 public/ assets 上传）。
+| Secret | 说明 |
+|---|---|
+| `PRIVATE_REPO_PAT` | 星历解析源码仓库的只读访问令牌 |
+| `CF_ACCOUNT_ID` | Cloudflare Account ID |
+| `CF_KV_NAMESPACE_ID` | Workers KV namespace ID |
+| `CF_API_TOKEN` | Cloudflare API Token（Workers KV Storage 与 Workers Scripts 编辑权限） |
 
-从零部署时：
+`wrangler.toml` 中的 KV namespace ID 与自定义域名按实际环境修改。
 
-1. Cloudflare 控制台创建 KV namespace，记下 namespace ID 与 Account ID；
-   创建 API Token（只给 Workers KV Storage Edit + Workers Scripts Edit）。
-   R2 不用：激活需要付款方式，与免绑卡约束冲突。
-2. GitHub 建公开仓推入本目录；创建 fine-grained PAT（私有仓
-   `broadcast-ephemeris-service` Contents 只读）；在公开仓
-   Settings → Secrets and variables → Actions 添加
-   `PRIVATE_REPO_PAT` / `CF_ACCOUNT_ID` / `CF_KV_NAMESPACE_ID` /
-   `CF_API_TOKEN`；手动触发一次 workflow 验证同步 + KV 写入。
-3. `wrangler.toml` 填真实 KV namespace ID 后 `npx wrangler deploy`
-   （或 Workers Builds 连接公开仓自动部署）；自定义域名绑
-   `eph.bot-chat.eu.org`。`*.workers.dev` 国内被墙，必须用自定义域名。
+### 发布
 
-## 验收标准
+推送至 `main` 分支后，Workers Builds 自动执行 `npx wrangler deploy` 发布 Worker 与静态资源。数据同步由 GitHub Actions 定时任务独立运行，也可在 Actions 页面手动触发。
 
-- [ ] Actions 连续 24 小时成功率 ≥ 95%，单次运行 < 5 分钟
-- [ ] `/api/v1/health` snapshot_age_seconds 长期 < 1800
-- [ ] `/valid/all.json` 有效星数约 110–130 颗，六系统齐全
-- [ ] 五个页面（/、/valid、/skyplot、/map、/orbit）成都直连可打开，
-      数据与接口正常，接口响应 < 3 秒
-- [ ] BKG 断流时 health 转 degraded 且旧数据仍可读（不被空快照覆盖）
-- [ ] KV 写入次数/天 < 1,000（设计值 480）
+## 运行说明
 
-## 与 FastAPI 版的差异
-
-- 快照只有每星每类型最新一条有效星历，无历史库：
-  `/api/v1/ephemeris` 列表/详情只有最新一条（原版为历元历史分页），
-  但 `include_secondary` / `eph_type` / `orbit` 参数口径与原版一致
-  （GAL INAV/FNAV 双条、BDS GEO/IGSO/MEO、QZSS/NavIC GEO/IGSO 筛选）；
-  RINEX 导出同时含 INAV（Data sources 517）与 FNAV（258），与原版一致。
-  `export.json` 非 valid 模式也只导出这批最新记录；
-  `orbit/positions` 只含有效星（原版含已过期星并标 stale）。
-- 计算型 API（positions/skyplot/tracks/ground-tracks）只在页面内
-  由 cf-shim.js 拦截 fetch 计算；直接用浏览器打开这些 URL 时
-  Worker 返回 404（首页入口已改指向 `/api/v1/ephemeris`）。
-- `POST /api/v1/sync` 不支持手动同步，返回 501；同步由 Actions 定时触发。
-- 无 Swagger `/docs`，首页入口改为 `/api/v1/health`。
-- 原版 `boot-sync.js`（启动同步等待提示）不复制：Cloudflare 版无启动同步。
-- 每次 Actions 运行是临时库：stats 历史累计与常驻版不同，valid 快照不受影响。
-- GitHub 定时任务可能延迟数分钟，公开仓 60 天无活动会禁用 schedule，
-  需留意保活（可加每月一次空提交 workflow）。
+- 数据更新周期为 15 分钟，健康检查接口的 `snapshot_age_seconds` 字段反映当前数据年龄。
+- 上游数据源中断时，服务保留最后一份可用快照，健康检查状态转为 `degraded`。
+- 本服务仅保存每颗卫星每种星历类型的最新一条记录，不提供历史星历查询。
+- 广播星历为公开数据，精度以各系统广播星历本身为准；轨道外推结果仅供展示与工程参考。
