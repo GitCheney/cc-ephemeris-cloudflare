@@ -97,3 +97,4 @@ KV 只写 5 个 key（valid:all / health / meta / stats / systems），
 - 每次运行是临时库：stats 的历史累计与常驻版不同，valid 快照不受影响；
 - GitHub 定时任务可能延迟数分钟，公开仓 60 天无活动会禁用 schedule，
   正常同步提交不产生 commit，需留意保活（可加每月一次空提交 workflow）。
+
