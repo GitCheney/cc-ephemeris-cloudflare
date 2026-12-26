@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CC广播星历服务 · 有效星历</title>
+<script src="/static/theme.js?v=202612061315"></script>
+<script src="/static/cf-shim.js?v=20261226cf1"></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css?v=202612061315">
+<link rel="stylesheet" href="/static/valid.css?v=202612061315">
+</head>
+<body>
+<header class="page-head">
+  <div class="page-head-text">
+    <h1>CC广播星历服务 · 有效星历</h1>
+    <p class="page-sub" id="valid-sub">每颗卫星最新一条、健康且未过期 · 加载中…</p>
+  </div>
+  <div class="page-head-actions">
+    <a class="btn-ghost" href="/skyplot">星空图</a>
+    <a class="btn-ghost" href="/map">卫星地图</a>
+    <a class="btn-ghost" href="/orbit">三维地球</a>
+    <a class="btn-ghost" href="/valid">刷新</a>
+    <a class="btn-ghost" href="/valid/all.json" target="_blank" rel="noopener">查看 JSON</a>
+    <a class="btn-ghost" href="/valid?download=1">下载 JSON</a>
+    <a class="btn-ghost" href="/api/v1/b4_all" target="_blank" rel="noopener">B4-JSON</a>
+    <a class="btn-ghost" href="/">← 返回总览</a>
+    <button type="button" class="btn-ghost" data-theme-toggle aria-label="切换深浅色">深浅色</button>
+  </div>
+</header>
+<main class="valid-main" id="valid-main">
+  <p class="card-note">正在加载有效星历…</p>
+</main>
+
+<!-- 卫星详情: 与首页同一个弹窗结构, 逻辑在 eph-detail.js -->
+<dialog class="sv-dialog" id="sv-dialog" aria-labelledby="sv-dialog-title">
+  <div class="sv-dialog-head">
+    <div class="sv-dialog-heading">
+      <h2><span id="sv-dialog-title">—</span><span class="sv-badge" id="sv-dialog-sys" hidden></span></h2>
+      <p class="sv-dialog-summary" id="sv-dialog-summary"></p>
+    </div>
+    <button type="button" class="sv-dialog-close" id="sv-dialog-close" aria-label="关闭">&#215;</button>
+  </div>
+  <div class="sv-dialog-body">
+    <section class="sv-section">
+      <div class="sv-section-head">
+        <h3 class="sv-sub">历元历史</h3>
+        <span class="sv-count" id="epoch-count"></span>
+      </div>
+      <div class="epoch-strip">
+        <div class="epoch-list" id="epoch-list" role="group" aria-label="历元历史"></div>
+      </div>
+      <p class="sv-position" id="epoch-position"></p>
+    </section>
+    <section class="sv-section">
+      <div class="sv-section-head">
+        <h3 class="sv-sub">星历参数</h3>
+        <span class="sv-count" id="param-epoch"></span>
+      </div>
+      <div class="param-groups" id="param-groups"></div>
+    </section>
+    <p class="param-note">
+      标 <code>—</code> 的字段数据源没有上报, 不是 0。
+      GLONASS 的位置/速度/加速度按库里的米制原样显示, 导出 RINEX 时才换算成 km。
+    </p>
+  </div>
+</dialog>
+
+<script type="module" src="/static/cf-valid.js?v=20261226cf1"></script>
+<script type="module" src="/static/sat-detail.js?v=202612061315"></script>
+</body>
+</html>

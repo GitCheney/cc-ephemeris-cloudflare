@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CC广播星历服务</title>
+<script src="/static/theme.js?v=202612061315"></script>
+<script src="/static/cf-shim.js?v=20261226cf1"></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css?v=202612061315">
+</head>
+<body>
+<header class="page-head">
+  <div class="page-head-text">
+    <h1>CC广播星历服务</h1>
+    <p class="page-sub">IGS网络每 18 分钟同步广播星历 · HTTP 提供查询与 RINEX 下载</p>
+  </div>
+  <div class="page-head-actions">
+    <span class="uptime" id="uptime" title="服务进程从启动到现在的时长">—</span>
+    <span class="uptime" id="next-sync" title="下一次定时同步（北京时间），按 18 分钟等间隔、对齐 00:00 UTC">下次同步 —</span>
+    <span class="status" id="sync-status" data-state="unknown">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span class="status-text">同步状态未知</span>
+    </span>
+    <a class="btn-ghost" href="/valid">有效星历</a>
+    <a class="btn-ghost" href="/skyplot">星空图</a>
+    <a class="btn-ghost" href="/map">卫星地图</a>
+    <a class="btn-ghost" href="/orbit">三维地球</a>
+    <button type="button" class="btn-ghost" data-theme-toggle aria-label="切换深浅色">深浅色</button>
+  </div>
+</header>
+<main>
+  <!-- 统计卡片：总量、已收录卫星、有效星历、最新接收时间 -->
+  <section class="tiles" aria-label="总览">
+    <div class="tile"><span class="tile-label">星历记录总数</span><span class="tile-value" id="tile-total">—</span><span class="tile-note" id="tile-total-note">&nbsp;</span></div>
+    <div class="tile"><span class="tile-label">已收录卫星</span><span class="tile-value" id="tile-sv">—</span><span class="tile-note" id="tile-sv-note">颗</span></div>
+    <div class="tile"><span class="tile-label">有效星历</span><span class="tile-value" id="tile-valid">—</span><span class="tile-note" id="tile-valid-note">&nbsp;</span></div>
+    <div class="tile"><span class="tile-label">最新接收时间（北京时间 UTC+8）</span><span class="tile-value tile-value-sm" id="tile-latest">—</span><span class="tile-note" id="tile-source">数据源: IGS网络</span></div>
+  </section>
+
+  <section class="card chart-card">
+    <div class="card-head">
+      <div>
+        <h2>最近 24 小时接收量</h2>
+        <p class="card-note">按首次入库时间逐小时统计（北京时间 UTC+8），即每小时新收到的星历记录条数。</p>
+      </div>
+      <p class="chart-sum" id="hourly-sum">—</p>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="hourly-chart" aria-label="最近24小时接收量图表"></canvas>
+      <div class="chart-tip" id="hourly-tip" hidden></div>
+    </div>
+    <div class="chart-x" id="hourly-x">北京时间（UTC+8）· 悬停柱子看该小时条数</div>
+  </section>
+
+  <!-- 已收录卫星：按星座分组，点任意一颗即筛选下方的星历记录 -->
+  <section class="card satellites" aria-label="已收录卫星">
+    <div class="results-head">
+      <h2>已收录卫星</h2>
+      <span class="results-count" id="sat-note"></span>
+      <div class="results-download">
+        <button type="button" class="btn-ghost" id="btn-clear-sv" hidden>显示全部卫星</button>
+      </div>
+    </div>
+    <div class="sat-groups" id="sat-groups"></div>
+    <p class="empty-note" id="sat-empty" hidden>还没有收到任何星历, 请等待一次 IGS网络同步。</p>
+  </section>
+
+  <!-- 筛选 -->
+  <section class="card filters" aria-label="筛选">
+    <label class="field">
+      <span>星座</span>
+      <select id="f-sys">
+        <option value="">全部</option>
+        <option value="GPS">GPS</option>
+        <option value="GAL">Galileo</option>
+        <option value="BDS">北斗</option>
+        <option value="GLO">GLONASS</option>
+        <option value="QZSS">QZSS</option>
+        <option value="NAVIC">NavIC</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>卫星</span>
+      <select id="f-sv"><option value="">全部</option></select>
+    </label>
+    <label class="field">
+      <span>起始（北京时间）</span>
+      <input type="datetime-local" id="f-from">
+    </label>
+    <label class="field">
+      <span>结束（北京时间）</span>
+      <input type="datetime-local" id="f-to">
+    </label>
+    <label class="field">
+      <span>排序</span>
+      <select id="f-sort">
+        <option value="received:desc" selected>接收时间 · 最新在前</option>
+        <option value="received:asc">接收时间 · 最早在前</option>
+        <option value="epoch:desc">历元 · 最新在前</option>
+        <option value="epoch:asc">历元 · 最早在前</option>
+      </select>
+    </label>
+    <div class="filter-actions">
+      <button type="button" class="btn" id="btn-query">查询</button>
+      <button type="button" class="btn-ghost" id="btn-reset">重置</button>
+    </div>
+  </section>
+
+  <!-- 星历记录列表 -->
+  <section class="results" aria-label="星历记录">
+    <div class="results-head">
+      <h2>星历记录</h2>
+      <span class="results-count" id="results-count"></span>
+      <div class="results-download">
+        <a class="btn-ghost" id="btn-json" href="/api/v1/export.json" title="按当前筛选导出 JSON">下载 JSON</a>
+        <a class="btn-ghost" id="btn-valid-json" href="/valid/all.json" target="_blank" rel="noopener" title="每颗卫星最新一条、健康且未过期">下载有效星历</a>
+        <a class="btn-ghost" id="btn-rinex" href="/api/v1/rinex/nav" title="导出 RINEX 3.04 导航电文">下载 RINEX</a>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table id="eph-table">
+        <thead>
+          <tr>
+            <th scope="col">卫星</th>
+            <th scope="col">星座</th>
+            <th scope="col">历元（北京时间 UTC+8）</th>
+            <th scope="col">周 / 周内秒</th>
+            <th scope="col" title="GPS/BDS/GAL/QZSS/NavIC 为 IODE（星历数据版本号）；GLONASS 没有 IODE，此列显示频分载波频点号 k">IODE</th>
+            <th scope="col">健康</th>
+            <th scope="col">数据源</th>
+            <th scope="col">接收时间（北京时间 UTC+8）</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="empty-note" id="table-empty" hidden>没有匹配的星历记录</p>
+    <div class="pager">
+      <button type="button" class="btn-ghost" id="btn-prev">上一页</button>
+      <span id="page-info">—</span>
+      <button type="button" class="btn-ghost" id="btn-next">下一页</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>快速链接</h2>    <div class="links">
+      <a href="/valid/all.json" target="_blank" rel="noopener">有效星历 JSON (/valid/all.json)</a>
+      <a href="/valid/gps.json" target="_blank" rel="noopener">GPS 有效星历</a>
+      <a href="/valid/bds.json" target="_blank" rel="noopener">BDS 有效星历</a>
+      <a href="/valid/gal.json" target="_blank" rel="noopener">GAL 有效星历</a>
+      <a href="/valid/glo.json" target="_blank" rel="noopener">GLO 有效星历</a>
+      <a href="/valid/qzss.json" target="_blank" rel="noopener">QZSS 有效星历</a>
+      <a href="/valid/navic.json" target="_blank" rel="noopener">NavIC 有效星历</a>
+      <a href="/skyplot">星空图 (/skyplot)</a>
+      <a href="/map">卫星地图 (/map)</a>
+      <a href="/api/v1/ephemeris" target="_blank" rel="noopener">星历 API (/api/v1/ephemeris)</a>
+      <a href="/api/v1/rinex/nav">下载 RINEX 3.04 星历</a>
+      <a href="/api/v1/b4" target="_blank" rel="noopener">B4-JSON 加注数据 (/api/v1/b4)</a>
+      <a href="/api/v1/b4_all" target="_blank" rel="noopener">B4-JSON 全部 (/b4_all)</a>
+      <a href="/api/v1/b4_gps" target="_blank" rel="noopener">B4-JSON GPS (/b4_gps)</a>
+      <a href="/api/v1/b4_bds" target="_blank" rel="noopener">B4-JSON BDS (/b4_bds)</a>
+      <a href="/api/v1/b4_glo" target="_blank" rel="noopener">B4-JSON GLO (/b4_glo)</a>
+      <a href="/api/v1/b4_gal" target="_blank" rel="noopener">B4-JSON GAL (/b4_gal)</a>
+      <a href="/api/v1/stats" target="_blank" rel="noopener">统计 API</a>
+      <a href="/api/v1/health" target="_blank" rel="noopener">API 健康检查 (/api/v1/health)</a>
+    </div>
+  </section>
+</main>
+<!-- 卫星详情。用原生 dialog: showModal() 自带 ESC 关闭、焦点陷阱与 ::backdrop,
+     内容超出时 dialog 自己滚动 -->
+<dialog class="sv-dialog" id="sv-dialog" aria-labelledby="sv-dialog-title">
+  <div class="sv-dialog-head">
+    <div class="sv-dialog-heading">
+      <h2><span id="sv-dialog-title">—</span><span class="sv-badge" id="sv-dialog-sys" hidden></span></h2>
+      <p class="sv-dialog-summary" id="sv-dialog-summary"></p>
+    </div>
+    <button type="button" class="sv-dialog-close" id="sv-dialog-close" aria-label="关闭">&#215;</button>
+  </div>
+  <div class="sv-dialog-body">
+    <section class="sv-section">
+      <div class="sv-section-head">
+        <h3 class="sv-sub">历元历史</h3>
+        <span class="sv-count" id="epoch-count"></span>
+      </div>
+      <div class="epoch-strip">
+        <div class="epoch-list" id="epoch-list" role="group" aria-label="历元历史"></div>
+      </div>
+      <p class="sv-position" id="epoch-position"></p>
+    </section>
+    <section class="sv-section">
+      <div class="sv-section-head">
+        <h3 class="sv-sub">星历参数</h3>
+        <span class="sv-count" id="param-epoch"></span>
+        <button type="button" class="sv-copy" id="sv-copy-params" hidden>复制</button>
+      </div>
+      <div class="param-groups" id="param-groups"></div>
+    </section>
+    <p class="param-note">
+      标 <code>—</code> 的字段数据源没有上报, 不是 0。
+      GLONASS 的位置/速度/加速度按库里的米制原样显示, 导出 RINEX 时才换算成 km。
+    </p>
+  </div>
+</dialog>
+
+<script type="module" src="/static/home.js?v=202612061315"></script>
+</body>
+</html>

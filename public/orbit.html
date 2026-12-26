@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CC广播星历服务 · 卫星态势</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
+<script src="/static/theme.js?v=202612061315"></script>
+<script src="/static/cf-shim.js?v=20261226cf1"></script>
+<link rel="stylesheet" href="/static/style.css?v=202612061315">
+<link rel="stylesheet" href="/static/orbit.css?v=202612061315">
+</head>
+<body class="orbit-page">
+<header class="page-head orbit-head">
+  <div class="page-head-text">
+    <h1>CC广播星历服务</h1>
+    <p class="page-sub">三维地球 / 二维地图 · 卫星位置由最新有效星历推算</p>
+  </div>
+  <div class="page-head-actions">
+    <div class="view-switch" role="group" aria-label="视图切换">
+      <button type="button" class="view-btn is-active" id="view-globe" aria-pressed="true">三维地球</button>
+      <button type="button" class="view-btn" id="view-map" aria-pressed="false">二维地图</button>
+    </div>
+    <span class="status" id="orbit-status" data-state="unknown">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span class="status-text">加载中…</span>
+    </span>
+    <a class="btn-ghost" href="/valid">有效星历</a>
+    <a class="btn-ghost" href="/skyplot">星空图</a>
+    <a class="btn-ghost" href="/map">卫星地图</a>
+    <a class="btn-ghost" href="/">← 返回总览</a>
+    <button type="button" class="btn-ghost" data-theme-toggle aria-label="切换深浅色">深浅色</button>
+  </div>
+</header>
+
+<main class="orbit-main">
+  <!-- 三维地球 -->
+  <section class="orbit-stage" id="globe-wrap" aria-label="三维地球">
+    <div id="globe"></div>
+    <div class="globe-ui">
+      <div class="globe-controls">
+        <button type="button" class="globe-btn is-on" id="btn-spin" aria-pressed="true">自转</button>
+        <button type="button" class="globe-btn" id="btn-reset">复位</button>
+        <button type="button" class="globe-btn" id="btn-full" title="全屏查看（Esc 退出）">全屏</button>
+      </div>
+      <div class="globe-legend" id="globe-legend"></div>
+      <p class="globe-stamp" id="globe-stamp">正在推算卫星位置…</p>
+      <div class="globe-tip" id="globe-tip" hidden></div>
+      <div class="globe-loading" id="globe-loading"><span></span>正在绘制地球…</div>
+    </div>
+    <p class="globe-fallback" id="globe-fallback" hidden></p>
+  </section>
+
+  <!-- 二维地图 -->
+  <section class="orbit-stage" id="map-wrap" aria-label="二维地图" hidden>
+    <canvas id="map-canvas"></canvas>
+    <div class="globe-ui">
+      <div class="globe-controls">
+        <button type="button" class="globe-btn" id="btn-full-map" title="全屏查看（Esc 退出）">全屏</button>
+      </div>
+      <p class="globe-stamp" id="map-stamp"></p>
+    </div>
+  </section>
+
+  <aside class="orbit-side">
+    <h2>卫星 <span id="orbit-count">—</span></h2>
+    <label class="side-filter">星座
+      <select id="sys-filter">
+        <option value="">全部</option>
+        <option>GPS</option><option>BDS</option><option>GAL</option>
+        <option>GLO</option><option>QZSS</option><option>NAVIC</option>
+      </select>
+    </label>
+    <ul id="orbit-list" class="orbit-list"></ul>
+    <p class="side-note">位置按最新一期广播星历外推到当前时刻；GLONASS 为历元位置/速度的数值外推，仅历元附近可信。点击任一颗查看历元历史与星历参数。</p>
+  </aside>
+</main>
+
+<!-- 点击卫星时把 sv 交给统一详情弹窗 (eph-detail.js 的委托监听) -->
+<span id="orbit-proxy" hidden></span>
+
+<!-- 卫星详情: 与首页同一个弹窗结构, 逻辑在 eph-detail.js -->
+<dialog class="sv-dialog" id="sv-dialog" aria-labelledby="sv-dialog-title">
+  <div class="sv-dialog-head">
+    <div class="sv-dialog-heading">
+      <h2><span id="sv-dialog-title">—</span><span class="sv-badge" id="sv-dialog-sys" hidden></span></h2>
+      <p class="sv-dialog-summary" id="sv-dialog-summary"></p>
+    </div>
+    <button type="button" class="sv-dialog-close" id="sv-dialog-close" aria-label="关闭">&#215;</button>
+  </div>
+  <div class="sv-dialog-body">
+    <section class="sv-section">
+      <div class="sv-section-head">
+        <h3 class="sv-sub">历元历史</h3>
+        <span class="sv-count" id="epoch-count"></span>
+      </div>
+      <div class="epoch-strip">
+        <div class="epoch-list" id="epoch-list" role="group" aria-label="历元历史"></div>
+      </div>
+      <p class="sv-position" id="epoch-position"></p>
+    </section>
+    <section class="sv-section">
+      <div class="sv-section-head">
+        <h3 class="sv-sub">星历参数</h3>
+        <span class="sv-count" id="param-epoch"></span>
+      </div>
+      <div class="param-groups" id="param-groups"></div>
+    </section>
+    <p class="param-note">
+      标 <code>—</code> 的字段数据源没有上报, 不是 0。
+      GLONASS 的位置/速度/加速度按库里的米制原样显示, 导出 RINEX 时才换算成 km。
+    </p>
+  </div>
+</dialog>
+
+<script src="/static/data/world-land.js"></script>
+<script type="module" src="/static/orbit.js?v=202612061315"></script>
+<script type="module" src="/static/sat-detail.js?v=202612061315"></script>
+</body>
+</html>

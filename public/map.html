@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CC广播星历服务 · 卫星地图</title>
+<script src="/static/theme.js?v=202612061315"></script>
+<script src="/static/cf-shim.js?v=20261226cf1"></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css?v=202612061315">
+<link rel="stylesheet" href="/static/map.css?v=202612061315">
+</head>
+<body>
+<header class="page-head">
+  <div class="page-head-text">
+    <h1>CC广播星历服务 · 卫星地图</h1>
+    <p class="page-sub">所选时刻全部有效卫星的星下点 · 等经纬世界网格图 · 时间均为北京时间（UTC+8）</p>
+  </div>
+  <div class="page-head-actions">
+    <a class="btn-ghost" href="/valid">有效星历</a>
+    <a class="btn-ghost" href="/skyplot">星空图</a>
+    <a class="btn-ghost" href="/orbit">三维地球</a>
+    <a class="btn-ghost" href="/">← 返回总览</a>
+    <button type="button" class="btn-ghost" data-theme-toggle aria-label="切换深浅色">深浅色</button>
+  </div>
+</header>
+<main class="map-main">
+  <section class="card">
+    <form class="map-form" id="map-form">
+      <label class="field f-time"><span>时间（北京时间 UTC+8）</span>
+        <input type="datetime-local" id="f-time" step="60"></label>
+      <label class="field f-sys"><span>星座</span>
+        <select id="f-sys">
+          <option value="">全部</option><option>GPS</option><option>BDS</option>
+          <option>GAL</option><option>GLO</option><option>QZSS</option><option>NAVIC</option>
+        </select></label>
+      <div class="field actions">
+        <button type="submit" class="btn-ghost">开始观测</button>
+        <button type="button" class="btn-ghost" id="f-now">重置时间</button>
+      </div>
+    </form>
+    <div class="map-notes">
+      <p class="card-note" id="map-status">加载中…</p>
+      <p class="card-note">GLONASS 位置为广播历元位置/速度/加速度的二次外推近似, 仅历元附近可用, 不作精度宣称。</p>
+    </div>
+  </section>
+
+  <div class="map-layout">
+    <section class="map-stage" id="map-stage" data-fullscreen="0" aria-label="卫星星下点地图">
+      <div class="map-stage-bar">
+        <div class="map-legend" id="map-legend" role="group" aria-label="按星座筛选"></div>
+        <div class="map-tools">
+          <button type="button" class="map-tool" id="map-save" title="把当前图面存成 PNG">存图</button>
+          <button type="button" class="map-tool" id="map-full" title="全屏 / 退出全屏（Esc）">全屏</button>
+        </div>
+      </div>
+      <canvas id="map-canvas2" role="img" aria-label="等经纬星下点图"></canvas>
+      <div class="map-tip" id="map-tip" hidden></div>
+    </section>
+
+    <aside class="map-side">
+      <section class="card">
+        <h2>选中卫星</h2>
+        <p class="map-hint" id="map-hint">点图上的卫星点，或点右侧列表里的卫星</p>
+        <dl class="map-facts" id="map-facts"></dl>
+        <button type="button" class="map-detail-btn" id="map-detail-btn" disabled>查看星历详情 →</button>
+      </section>
+      <section class="card">
+        <h2>卫星 <span class="count" id="map-count">—</span></h2>
+        <ul id="map-list" class="map-list"></ul>
+      </section>
+    </aside>
+  </div>
+</main>
+<script type="module" src="/static/map.js?v=202612061315"></script>
+<!-- 卫星详情: 与首页同一个弹窗结构, 逻辑在 eph-detail.js -->
+<dialog class="sv-dialog" id="sv-dialog" aria-labelledby="sv-dialog-title">
+  <div class="sv-dialog-head">
+    <div class="sv-dialog-heading">
+      <h2><span id="sv-dialog-title">—</span><span class="sv-badge" id="sv-dialog-sys" hidden></span></h2>
+      <p class="sv-dialog-summary" id="sv-dialog-summary"></p>
+    </div>
+    <button type="button" class="sv-dialog-close" id="sv-dialog-close" aria-label="关闭">&#215;</button>
+  </div>
+  <div class="sv-dialog-body">
+    <section class="sv-section">
+      <div class="sv-section-head">
+        <h3 class="sv-sub">历元历史</h3>
+        <span class="sv-count" id="epoch-count"></span>
+      </div>
+      <div class="epoch-strip">
+        <div class="epoch-list" id="epoch-list" role="group" aria-label="历元历史"></div>
+      </div>
+      <p class="sv-position" id="epoch-position"></p>
+    </section>
+    <section class="sv-section">
+      <div class="sv-section-head">
+        <h3 class="sv-sub">星历参数</h3>
+        <span class="sv-count" id="param-epoch"></span>
+      </div>
+      <div class="param-groups" id="param-groups"></div>
+    </section>
+    <p class="param-note">
+      标 <code>—</code> 的字段数据源没有上报, 不是 0。
+      GLONASS 的位置/速度/加速度按库里的米制原样显示, 导出 RINEX 时才换算成 km。
+    </p>
+  </div>
+</dialog>
+
+<script type="module" src="/static/sat-detail.js?v=202612061315"></script>
+</body>
+</html>
