@@ -1,0 +1,837 @@
+/* 三维地球 / 二维地图 — 卫星态势
+ *
+ * 地球: 本地海岸线数据 (app/static/data/world-land.js, 由 tools/build_world_data.py
+ * 从 world-atlas countries-50m 生成) 先画成等经纬投影贴图, 再用自定义着色器做
+ * 柔和光照 + 蓝色边缘辉光。不依赖任何在线瓦片或 CDN —— 断网也能出图。
+ *
+ * 卫星: 位置来自 /api/v1/orbit/positions (最新有效星历外推到当前时刻)。
+ * 高度做了对数压缩 (见 vizRadius), 只为把 MEO / IGSO 分出层次,
+ * 不代表真实距离比例。
+ */
+const EARTH_R_KM = 6371.0088;
+const ALT_K = 0.05;              // 高度压缩系数: r_viz = 1 + ALT_K * ln(1 + 高度/地球半径)
+const SYS = {
+  GPS: { name: 'GPS', color: '#4d9eff' },
+  BDS: { name: 'BDS', color: '#ff5f9e' },
+  GAL: { name: 'GAL', color: '#35d07f' },
+  GLO: { name: 'GLO', color: '#f0a92b' },
+  QZSS: { name: 'QZSS', color: '#2fd6d0' },
+  NAVIC: { name: 'NAVIC', color: '#ff7a5c' },
+};
+const ORDER = ['GPS', 'BDS', 'GAL', 'GLO', 'QZSS', 'NAVIC'];
+
+const $ = (id) => document.getElementById(id);
+const state = {
+  items: [], at: 0, filter: '', view: 'globe',
+  autoRotate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  hover: null,
+};
+
+const statusEl = $('orbit-status');
+function setStatus(text, ok) {
+  statusEl.dataset.state = ok ? 'ok' : 'unknown';
+  statusEl.querySelector('.status-text').textContent = text;
+}
+const pad2 = (n) => String(n).padStart(2, '0');
+function fmtBeijing(unix) {
+  const d = new Date((unix + 8 * 3600) * 1000);
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} `
+    + `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+}
+function fmtLatLon(lat, lon) {
+  return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? 'E' : 'W'}`;
+}
+const colorOf = (sys) => (SYS[sys] || {}).color || '#9db4d0';
+const visible = () => state.filter ? state.items.filter((x) => x.sys === state.filter) : state.items;
+
+/* 高度 -> 显示半径。真实比例下 GPS 在 4.2 R、GEO 在 6.6 R, 全画进画面
+ * 地球就只剩一个小点; 压缩后地球仍占画面主要位置, 又能看出层次差异。 */
+function vizRadius(radiusKm) {
+  const ratio = Math.max(0, radiusKm / EARTH_R_KM - 1);
+  return 1 + ALT_K * Math.log(1 + ratio);
+}
+
+function toXYZ(lat, lon, r) {
+  const phi = lat * Math.PI / 180, lam = lon * Math.PI / 180;
+  return [r * Math.cos(phi) * Math.cos(lam), r * Math.sin(phi), -r * Math.cos(phi) * Math.sin(lam)];
+}
+
+/* ---------------------------------------------------------------- 列表 / 图例 */
+
+function renderList() {
+  const ul = $('orbit-list');
+  const rows = visible().slice().sort((a, b) => (ORDER.indexOf(a.sys) - ORDER.indexOf(b.sys)) || a.sv.localeCompare(b.sv));
+  ul.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  rows.forEach((it) => {
+    const li = document.createElement('li');
+    li.className = 'orbit-item';
+    li.dataset.sv = it.sv;
+    li.title = `点击查看 ${it.sv} 的历元历史与星历参数`;
+    li.style.setProperty('--c', colorOf(it.sys));
+    li.innerHTML =
+      `<span class="oi-dot"></span>` +
+      `<span class="oi-sv">${it.sv}</span>` +
+      `<span class="oi-sys">${it.sys}</span>` +
+      `<span class="oi-pos">${fmtLatLon(it.lat, it.lon)}</span>`;
+    frag.appendChild(li);
+  });
+  ul.appendChild(frag);
+}
+
+function renderLegend() {
+  const box = $('globe-legend');
+  const rows = visible();
+  const counts = {};
+  rows.forEach((it) => { counts[it.sys] = (counts[it.sys] || 0) + 1; });
+  box.innerHTML = '';
+  ORDER.filter((s) => counts[s]).forEach((s) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'legend-item' + (state.filter === s ? ' is-on' : '');
+    b.style.setProperty('--c', SYS[s].color);
+    b.innerHTML = `<span class="legend-dot"></span>${SYS[s].name}<span class="legend-n">${counts[s]}</span>`;
+    b.addEventListener('click', () => {
+      state.filter = state.filter === s ? '' : s;
+      $('sys-filter').value = state.filter;
+      refresh();
+    });
+    box.appendChild(b);
+  });
+}
+
+function renderStamp() {
+  const rows = visible();
+  const stale = rows.filter((x) => x.stale).length;
+  const time = fmtBeijing(state.at).slice(5, 16);
+  const text = `截至 ${time}（北京时间） · ${rows.length} 颗在轨` + (stale ? ` · ${stale} 颗超龄` : '');
+  $('globe-stamp').textContent = text;
+  const ms = $('map-stamp');
+  if (ms) ms.textContent = text;
+}
+
+function refresh() {
+  renderList();
+  renderLegend();
+  renderStamp();
+  if (globe) globe.setData(visible());
+  if (state.view === 'map') drawMap();
+}
+
+/* ---------------------------------------------------------------- 2D 地图 */
+
+function drawMap() {
+  const stage = $('map-wrap');
+  const cv = $('map-canvas');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  cv.width = Math.round(w * dpr);
+  cv.height = Math.round(h * dpr);
+  cv.style.width = w + 'px';
+  cv.style.height = h + 'px';
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  g.fillStyle = '#05080f'; g.fillRect(0, 0, w, h);
+
+  // 等经纬投影本来是 2:1, 直接铺满会把大陆拉长; 这里按 2:1 居中留边
+  const mw = Math.min(w, h * 2), mh = mw / 2;
+  const mx = (w - mw) / 2, my = (h - mh) / 2;
+  const bg = g.createLinearGradient(0, my, 0, my + mh);
+  bg.addColorStop(0, '#081220'); bg.addColorStop(0.5, '#0f1f31'); bg.addColorStop(1, '#081220');
+  g.fillStyle = bg; g.fillRect(mx, my, mw, mh);
+
+  const X = (lon) => mx + (lon + 180) / 360 * mw;
+  const Y = (lat) => my + (90 - lat) / 180 * mh;
+
+  // 陆地 (与三维贴图同一份数据, 所以两边形状一致)
+  if (window.WORLD_GEO) {
+    g.lineJoin = 'round';
+    g.beginPath();
+    for (const poly of window.WORLD_GEO.polys) {
+      for (const ring of poly) {
+        ring.forEach((p, i) => {
+          const x = X(p[0]), y = Y(p[1]);
+          if (i === 0 || Math.abs(x - X(ring[i - 1][0])) > mw * 0.5) g.moveTo(x, y);
+          else g.lineTo(x, y);
+        });
+        g.closePath();
+      }
+    }
+    g.fillStyle = '#c3ccd9'; g.fill();
+    g.strokeStyle = 'rgba(8,16,26,.55)'; g.lineWidth = 0.9; g.stroke();
+  }
+
+  // 经纬网
+  g.strokeStyle = 'rgba(120,160,210,.14)'; g.lineWidth = 1;
+  for (let lat = -60; lat <= 60; lat += 30) {
+    g.beginPath(); g.moveTo(0, Y(lat)); g.lineTo(w, Y(lat)); g.stroke();
+  }
+  for (let lon = -150; lon <= 150; lon += 30) {
+    g.beginPath(); g.moveTo(X(lon), 0); g.lineTo(X(lon), h); g.stroke();
+  }
+  g.strokeStyle = 'rgba(120,170,230,.28)';
+  g.beginPath(); g.moveTo(0, Y(0)); g.lineTo(w, Y(0)); g.stroke();
+
+  // 卫星
+  const rows = visible();
+  const r = Math.max(3, Math.min(6, mw / 260));
+  rows.forEach((it) => {
+    const x = X(it.lon), y = Y(it.lat);
+    g.beginPath(); g.arc(x, y, r + 1.6, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(4,9,16,.55)'; g.fill();
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2);
+    g.fillStyle = colorOf(it.sys);
+    g.globalAlpha = it.stale ? 0.45 : 1;
+    g.fill(); g.globalAlpha = 1;
+  });
+  mapHits = rows.map((it) => ({ x: X(it.lon), y: Y(it.lat), sv: it.sv }));
+  cv.dataset.ready = '1';
+}
+
+let mapHits = [];
+
+/* ---------------------------------------------------------------- 三维地球 */
+
+let globe = null;
+
+function makeEarthCanvas(pxW) {
+  const W = pxW, H = Math.round(pxW / 2);
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const S = W / 4096;
+
+  // 海洋: 上下略暗, 中间偏亮, 让两极不至于死黑
+  const og = g.createLinearGradient(0, 0, 0, H);
+  og.addColorStop(0, '#091320'); og.addColorStop(0.5, '#0f1f31'); og.addColorStop(1, '#091320');
+  g.fillStyle = og; g.fillRect(0, 0, W, H);
+
+  const X = (lon) => (lon + 180) / 360 * W;
+  const Y = (lat) => (90 - lat) / 180 * H;
+  const pathOf = (polys) => {
+    g.beginPath();
+    for (const poly of polys) {
+      for (const ring of poly) {
+        let px = 0, first = true;
+        for (const p of ring) {
+          const x = X(p[0]), y = Y(p[1]);
+          // 跨 180° 经线的环不能拉一条横贯全图的直线, 断开重起一段
+          if (first || Math.abs(x - px) > W * 0.5) g.moveTo(x, y); else g.lineTo(x, y);
+          px = x; first = false;
+        }
+        g.closePath();
+      }
+    }
+  };
+
+  const geo = window.WORLD_GEO;
+  if (geo) {
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+    // 先填陆块, 再用同色描边把相邻国家的抗锯齿细缝补上
+    for (const poly of geo.polys) {
+      pathOf([poly]);
+      g.fillStyle = '#c3cad5';
+      g.fill();
+      g.strokeStyle = '#c3cad5';
+      g.lineWidth = 2.2 * S;
+      g.stroke();
+    }
+    // 国界 / 海岸线
+    pathOf(geo.polys);
+    g.strokeStyle = 'rgba(66,82,104,.52)';
+    g.lineWidth = 1.4 * S;
+    g.stroke();
+  }
+
+  // 地名: 只作参照, 压得很淡, 不跟卫星标记抢视线
+  const labels = [
+    ['中国', 34, 103, 0], ['俄罗斯', 61, 92, 0], ['蒙古', 46.5, 103, 0], ['印度', 22, 79, 0],
+    ['欧洲', 50, 14, 0], ['非洲', 5, 20, 0], ['北美洲', 44, -100, 0], ['南美洲', -15, -60, 0],
+    ['大洋洲', -25, 134, 0], ['中东', 27, 45, 0],
+    ['太平洋', 8, -162, 1], ['大西洋', 22, -35, 1], ['印度洋', -22, 78, 1], ['北冰洋', 84, 20, 1],
+  ];
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  labels.forEach(([text, lat, lon, sea]) => {
+    g.font = `500 ${Math.round((sea ? 42 : 38) * S)}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+    g.fillStyle = sea ? 'rgba(128,154,186,.38)' : 'rgba(52,66,86,.52)';
+    g.fillText(text, X(lon), Y(lat));
+  });
+
+  return cv;
+}
+
+function makeMarkerTexture(THREE, hex) {
+  const s = 128, cv = document.createElement('canvas');
+  cv.width = cv.height = s;
+  const g = cv.getContext('2d');
+  const c = s / 2;
+  const rgba = (a) => {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
+  };
+  const glow = g.createRadialGradient(c, c, s * 0.10, c, c, c);
+  glow.addColorStop(0, rgba(0.42));
+  glow.addColorStop(0.42, rgba(0.12));
+  glow.addColorStop(1, rgba(0));
+  g.fillStyle = glow;
+  g.beginPath(); g.arc(c, c, c, 0, Math.PI * 2); g.fill();
+
+  g.beginPath(); g.arc(c, c, s * 0.152, 0, Math.PI * 2);
+  g.fillStyle = hex; g.fill();
+  g.lineWidth = s * 0.055; g.strokeStyle = 'rgba(4,9,16,.72)'; g.stroke();
+  g.beginPath(); g.arc(c - s * 0.045, c - s * 0.045, s * 0.042, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(255,255,255,.6)'; g.fill();
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  return tex;
+}
+
+function makeRingTexture(THREE) {
+  const s = 128, cv = document.createElement('canvas');
+  cv.width = cv.height = s;
+  const g = cv.getContext('2d');
+  g.strokeStyle = 'rgba(220,240,255,.9)';
+  g.lineWidth = 4;
+  g.beginPath(); g.arc(s / 2, s / 2, s * 0.34, 0, Math.PI * 2); g.stroke();
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  return tex;
+}
+
+async function initGlobe() {
+  let THREE;
+  try {
+    THREE = await import('./vendor/three.module.min.js');
+  } catch (e) {
+    showFallback('三维渲染模块加载失败');
+    return;
+  }
+  const stage = $('globe-wrap');
+  const host = $('globe');
+  if (!host) return;
+
+  THREE.ColorManagement.enabled = false;   // 贴图/颜色按画布原值直出, 不做二次转换
+
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  } catch (e) {
+    showFallback('浏览器未启用 WebGL');
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.setClearColor(0x000000, 0);   // 透明底, 透出舞台的深空渐变
+  host.appendChild(renderer.domElement);
+
+  const FOV = 38;
+  const YAW0 = -(90 + 105) * Math.PI / 180;   // 初始正对东经 105°
+  const PITCH0 = 20 * Math.PI / 180;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 300);
+  const world = new THREE.Group();        // 地球 + 卫星, 一起转
+  scene.add(world);
+
+  // 相机距离按画面"短边"算: 只按垂直视场算的话, 窄屏(手机)上地球会横向溢出
+  const view = { yaw: YAW0, pitch: PITCH0, zoom: 1, zoomTarget: 1 };
+  let dBase = 3.6;
+  world.rotation.order = 'YXZ';
+  let tween = null;
+
+  /* 地球 */
+  const texW = stage.clientWidth >= 720 ? 4096 : 2048;
+  const earthTex = new THREE.CanvasTexture(makeEarthCanvas(texW));
+  earthTex.colorSpace = THREE.LinearSRGBColorSpace;
+  earthTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+  const earthMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: earthTex },
+      uLight: { value: new THREE.Vector3(0.42, 0.38, 0.82).normalize() },
+      uRim: { value: new THREE.Color('#69aaff') },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vN;
+      varying vec3 vW;
+      void main() {
+        vUv = uv;
+        vN = normalize(mat3(modelMatrix) * normal);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vW = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform vec3 uLight;
+      uniform vec3 uRim;
+      varying vec2 vUv;
+      varying vec3 vN;
+      varying vec3 vW;
+      void main() {
+        vec3 N = normalize(vN);
+        vec3 V = normalize(cameraPosition - vW);
+        vec3 base = texture2D(uMap, vUv).rgb;
+        float lam = clamp(dot(N, uLight), 0.0, 1.0);
+        float shade = 0.80 + 0.24 * pow(lam, 0.85);
+        vec3 col = base * shade;
+        // 边缘: 只加不压, 混深色会在球边上糊出一圈黑边
+        float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0);
+        col = mix(col, vec3(0.44, 0.64, 0.96), fres * 0.14);
+        col += uRim * fres * 0.62;
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+  const earth = new THREE.Mesh(new THREE.SphereGeometry(1, 160, 120), earthMat);
+  world.add(earth);
+
+  /* 大气辉光: 一张环状渐变贴图贴在球心, 中心全透明所以不会把地球洗白,
+     关掉深度测试避免与球面在边缘打架 (暗环就是深度冲突造成的)。 */
+  const halo = (() => {
+    const s = 512, cv = document.createElement('canvas');
+    cv.width = cv.height = s;
+    const g = cv.getContext('2d');
+    const R = s / 2;
+    const grd = g.createRadialGradient(R, R, 0, R, R, R);
+    // 贴图直径 = 3.2 个地球半径, 把世界半径换算成 0..1 的贴图半径
+    const f = (r) => r / 1.6;
+    grd.addColorStop(0, 'rgba(60,120,230,0)');
+    grd.addColorStop(f(0.90), 'rgba(70,135,240,0)');
+    grd.addColorStop(f(0.96), 'rgba(90,158,255,0.16)');
+    grd.addColorStop(f(1.00), 'rgba(106,174,255,0.34)');
+    grd.addColorStop(f(1.05), 'rgba(80,145,244,0.18)');
+    grd.addColorStop(f(1.16), 'rgba(60,120,225,0.09)');
+    grd.addColorStop(f(1.34), 'rgba(48,100,205,0.03)');
+    grd.addColorStop(1, 'rgba(40,90,190,0)');
+    g.fillStyle = grd; g.fillRect(0, 0, s, s);
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.LinearSRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: t, transparent: true, depthWrite: false, depthTest: false,
+      blending: THREE.AdditiveBlending, opacity: 0.9,
+    }));
+    sp.scale.setScalar(3.2);
+    sp.renderOrder = -1;
+    return sp;
+  })();
+  scene.add(halo);
+
+  /* 星空 */
+  (() => {
+    const starTex = (() => {
+      const s = 32, cv = document.createElement('canvas');
+      cv.width = cv.height = s;
+      const g = cv.getContext('2d');
+      const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+      grd.addColorStop(0, 'rgba(255,255,255,1)');
+      grd.addColorStop(0.35, 'rgba(230,242,255,.55)');
+      grd.addColorStop(1, 'rgba(200,220,255,0)');
+      g.fillStyle = grd; g.fillRect(0, 0, s, s);
+      return new THREE.CanvasTexture(cv);
+    })();
+    const layers = [
+      { n: 1100, size: 1.8, opacity: 0.6 },
+      { n: 320, size: 3.1, opacity: 0.95 },
+    ];
+    layers.forEach(({ n, size, opacity }) => {
+      const pos = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        // 球面均匀撒点
+        const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(1 - u * u);
+        pos[i * 3] = 42 * r * Math.cos(th);
+        pos[i * 3 + 1] = 42 * u;
+        pos[i * 3 + 2] = 42 * r * Math.sin(th);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      scene.add(new THREE.Points(geo, new THREE.PointsMaterial({
+        map: starTex, size, sizeAttenuation: false, transparent: true, opacity,
+        depthWrite: false, blending: THREE.AdditiveBlending, color: 0xcfe0ff,
+      })));
+    });
+  })();
+
+  /* 卫星标记 */
+  const markerTex = {};
+  ORDER.forEach((s) => { markerTex[s] = makeMarkerTexture(THREE, SYS[s].color); });
+  const spacing = 0.039;
+  const markers = [];
+  const markerGroup = new THREE.Group();
+  world.add(markerGroup);
+  const ringSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: makeRingTexture(THREE), transparent: true, depthWrite: false, opacity: 0.85,
+  }));
+  ringSprite.scale.setScalar(spacing * 2.3);
+  ringSprite.visible = false;
+  world.add(ringSprite);
+
+  /* ---------- 视角交互 ---------- */
+  const pointers = new Map();
+  let drag = null, pinch = 0, idle = 0;
+
+  function onDown(ev) {
+    hideTip();
+    host.setPointerCapture(ev.pointerId);
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    drag = { x: ev.clientX, y: ev.clientY, yaw: view.yaw, pitch: view.pitch, moved: 0, time: performance.now() };
+    view.vel = 0;
+    tween = null;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+  }
+  function onMove(ev) {
+    const p = pointers.get(ev.pointerId);
+    if (p) { p.x = ev.clientX; p.y = ev.clientY; }
+    if (pointers.size === 2 && pinch) {
+      const [a, b] = [...pointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      view.zoomTarget = clamp(view.zoomTarget * (pinch / Math.max(1, dist)), 0.42, 3.2);
+      pinch = dist;
+      return;
+    }
+    if (drag) {
+      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      drag.moved += Math.abs(dx) + Math.abs(dy);
+      view.yaw = drag.yaw + dx * 0.0058;
+      view.pitch = clamp(drag.pitch + dy * 0.0048, -1.45, 1.45);
+      drag.x = ev.clientX; drag.y = ev.clientY;
+      view.vel = dx * 0.0058;
+      idle = 0;
+    } else {
+      hitTest(ev);
+    }
+  }
+  function onUp(ev) {
+    if (pointers.has(ev.pointerId)) pointers.delete(ev.pointerId);
+    if (pointers.size < 2) pinch = 0;
+    if (drag && drag.moved < 6 && state.hover) {
+      const proxy = $('orbit-proxy');
+      proxy.dataset.sv = state.hover.item.sv;
+      proxy.click();
+    }
+    drag = null;
+  }
+  host.addEventListener('pointerdown', onDown);
+  host.addEventListener('pointermove', onMove);
+  host.addEventListener('pointerup', onUp);
+  host.addEventListener('pointercancel', onUp);
+  host.addEventListener('pointerleave', () => { setHover(null); hideTip(); });
+  host.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    view.zoomTarget = clamp(view.zoomTarget * Math.exp(ev.deltaY * 0.0011), 0.42, 3.2);
+  }, { passive: false });
+
+  function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+
+  /* ---------- 命中测试: 把标记投到屏幕上比距离, 比 raycaster 稳 ---------- */
+  const tmp = new THREE.Vector3();
+  const tmpW = new THREE.Vector3();
+  const seg = new THREE.Vector3();
+  const near = new THREE.Vector3();
+  const camPos = new THREE.Vector3();
+  function occluded(worldPos) {
+    // 视线被地球挡住: 相机->点 的线段到球心最近距离小于 1
+    camPos.copy(camera.position);
+    seg.copy(worldPos).sub(camPos);
+    const t = -camPos.dot(seg) / seg.lengthSq();
+    if (t <= 0 || t >= 1) return false;
+    near.copy(camPos).addScaledVector(seg, t);
+    return near.lengthSq() < 0.99;
+  }
+
+  function hitTest(ev) {
+    const rect = host.getBoundingClientRect();
+    const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+    const w = host.clientWidth, h = host.clientHeight;
+    let best = null, bestD = 18, bestDepth = 2;
+    world.updateMatrixWorld();
+    for (const m of markers) {
+      if (m.sprite.visible === false) continue;
+      const p = tmpW.setFromMatrixPosition(m.sprite.matrixWorld);
+      const ndc = tmp.copy(p).project(camera);
+      if (ndc.z > 1) continue;
+      const dx = (ndc.x * 0.5 + 0.5) * w - mx;
+      const dy = (-ndc.y * 0.5 + 0.5) * h - my;
+      const d2 = dx * dx + dy * dy;
+      // 先比屏幕距离, 再算遮挡 (遮挡要开方/点乘, 能省则省)
+      if (d2 > bestD * bestD) continue;
+      if (occluded(p)) continue;
+      // 屏幕距离相同时取离相机近的那个
+      if (d2 < bestD * bestD || ndc.z < bestDepth) {
+        best = m; bestD = Math.sqrt(d2); bestDepth = ndc.z;
+      }
+    }
+    setHover(best);
+    if (best) showTip(best, mx, my); else hideTip();
+    host.style.cursor = best ? 'pointer' : 'grab';
+  }
+
+  function setHover(m) {
+    if (state.hover === m) return;
+    state.hover = m;
+    markers.forEach((x) => x.sprite.scale.setScalar(x.base * (x === m ? 1.45 : 1)));
+    if (m) {
+      ringSprite.visible = true;
+      ringSprite.position.copy(m.sprite.position);
+      ringSprite.scale.setScalar(spacing * 2.4);
+    } else {
+      ringSprite.visible = false;
+    }
+    const list = $('orbit-list');
+    [...list.querySelectorAll('.orbit-item')].forEach((li) => {
+      li.classList.toggle('is-hover', !!m && li.dataset.sv === m.sv);
+    });
+  }
+
+  /* ---------- 提示框 ---------- */
+  const tip = $('globe-tip');
+  function showTip(m, x, y) {
+    const it = m.item;
+    tip.hidden = false;
+    tip.innerHTML =
+      `<b style="color:${colorOf(it.sys)}">${it.sv}</b> · ${it.sys}` +
+      `<span>${fmtLatLon(it.lat, it.lon)}</span>` +
+      `<span>高度 ${Math.round(it.radius_km - EARTH_R_KM).toLocaleString('en-US')} km` +
+      (it.stale ? ' · 星历超龄' : '') + `</span>`;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    const w = host.clientWidth, h = host.clientHeight;
+    let left = x + 14, top = y - th - 12;
+    if (left + tw > w - 8) left = x - tw - 14;
+    if (top < 8) top = y + 18;
+    tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  }
+  function hideTip() { tip.hidden = true; }
+
+  /* ---------- 数据 ---------- */
+  function setData(items) {
+    markers.forEach((m) => {
+      markerGroup.remove(m.sprite);
+      // 每个标记都有自己的 SpriteMaterial (透明度和贴图引用不同), 换数据时
+      // 必须 dispose, 否则切星座/刷新几次之后材质会一直堆在显存里
+      m.sprite.material.dispose();
+    });
+    markers.length = 0;
+    items.forEach((it) => {
+      const r = vizRadius(it.radius_km);
+      const [x, y, z] = toXYZ(it.lat, it.lon, r);
+      const mat = new THREE.SpriteMaterial({
+        map: markerTex[it.sys] || markerTex.GPS,
+        transparent: true, depthWrite: false,
+        opacity: it.stale ? 0.42 : 1,
+      });
+      const sprite = new THREE.Sprite(mat);
+      const base = spacing * (it.stale ? 0.86 : 1);
+      sprite.position.set(x, y, z);
+      sprite.scale.setScalar(base);
+      sprite.userData.sv = it.sv;
+      markerGroup.add(sprite);
+      markers.push({ sprite, item: it, base });
+    });
+    if (state.hover && !markers.includes(state.hover)) setHover(null);
+  }
+
+  /* ---------- 渲染循环 ---------- */
+  let last = performance.now();
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    // 让半径 1 的地球占短边视场的 84%, 再留一点余量给卫星层
+    const vHalf = FOV * Math.PI / 360;
+    const hHalf = Math.atan(Math.tan(vHalf) * camera.aspect);
+    const half = Math.min(vHalf, hHalf);
+    dBase = 1 / Math.sin(half * 0.84);
+  }
+  new ResizeObserver(resize).observe(stage);
+  resize();
+
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    // 切到二维地图视图、或标签页在后台时不渲染: 否则 3D 场景每帧照画,
+    // 白白吃掉一块 GPU/CPU (二维地图本身是手绘画布)
+    if (state.view !== 'globe' || document.hidden) return;
+
+    if (tween) {
+      const k = Math.min(1, (now - tween.t0) / tween.dur);
+      const e = 1 - Math.pow(1 - k, 3);
+      view.yaw = tween.yaw0 + tween.dyaw * e;
+      view.pitch = tween.pitch0 + tween.dpitch * e;
+      view.zoom = tween.z0 + tween.dz * e;
+      view.zoomTarget = view.zoom;
+      if (k >= 1) tween = null;
+    } else if (!drag) {
+      if (Math.abs(view.vel) > 1e-5) {
+        view.yaw += view.vel * dt * 60;
+        view.vel *= Math.pow(0.02, dt);
+        idle = 0;
+      } else if (state.autoRotate && !state.hover && now - idle > 900) {
+        view.yaw += 0.035 * dt;
+      }
+    }
+    if (drag) idle = now;
+
+    view.zoom += (view.zoomTarget - view.zoom) * Math.min(1, dt * 9);
+    world.rotation.y = view.yaw;
+    world.rotation.x = view.pitch;
+    camera.position.set(0, 0, dBase * view.zoom);
+    camera.lookAt(0, 0, 0);
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(animate);
+
+  /* ---------- 覆盖层按钮 ---------- */
+  $('btn-spin').addEventListener('click', () => {
+    state.autoRotate = !state.autoRotate;
+    const b = $('btn-spin');
+    b.classList.toggle('is-on', state.autoRotate);
+    b.setAttribute('aria-pressed', String(state.autoRotate));
+    b.textContent = state.autoRotate ? '自转' : '已暂停';
+  });
+  $('btn-reset').addEventListener('click', () => {
+    let dyaw = YAW0 - view.yaw;
+    dyaw = ((dyaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    tween = {
+      t0: performance.now(), dur: 520,
+      yaw0: view.yaw, dyaw, pitch0: view.pitch, dpitch: PITCH0 - view.pitch,
+      z0: view.zoom, dz: 1 - view.zoom,
+    };
+    view.vel = 0;
+  });
+  if (!state.autoRotate) {
+    const b = $('btn-spin');
+    b.classList.remove('is-on');
+    b.setAttribute('aria-pressed', 'false');
+    b.textContent = '已暂停';
+  }
+  // 双击地球任意位置也能进出全屏
+  host.addEventListener('dblclick', () => toggleFullscreen(stage));
+
+  globe = {
+    setData,
+    hover(sv) {
+      const m = markers.find((x) => x.item.sv === sv);
+      setHover(m || null);
+    },
+  };
+  setData(visible());
+  host.dataset.ready = '1';
+  $('globe-loading').hidden = true;
+}
+
+/* ---------------------------------------------------------------- 全屏 */
+
+function toggleFullscreen(stage) {
+  if (!stage) return;
+  const doc = document;
+  const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement;
+  if (fsEl) {
+    const exit = doc.exitFullscreen || doc.webkitExitFullscreen;
+    if (exit) exit.call(doc);
+    return;
+  }
+  const req = stage.requestFullscreen || stage.webkitRequestFullscreen;
+  if (req) {
+    const p = req.call(stage);
+    if (p && p.catch) p.catch(() => {});
+  }
+}
+
+function onFullscreenChange() {
+  const on = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  [...document.querySelectorAll('#btn-full, #btn-full-map')].forEach((b) => {
+    b.classList.toggle('is-on', on);
+    b.textContent = on ? '退出全屏' : '全屏';
+  });
+  // 二维地图是手绘画布, 尺寸要跟着重算; 三维地球由 ResizeObserver 处理
+  if (state.view === 'map') requestAnimationFrame(drawMap);
+}
+document.addEventListener('fullscreenchange', onFullscreenChange);
+document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
+function showFallback(reason) {
+  const note = $('globe-fallback');
+  if (note) { note.hidden = false; note.textContent = reason + '，已切到二维地图。'; }
+  state.view = 'map';
+  switchView('map');
+}
+
+/* ---------------------------------------------------------------- 视图切换 */
+
+function switchView(mode) {
+  if (document.fullscreenElement && mode !== state.view) {
+    const exit = document.exitFullscreen;
+    if (exit) exit.call(document);
+  }
+  state.view = mode;
+  $('view-globe').classList.toggle('is-active', mode === 'globe');
+  $('view-map').classList.toggle('is-active', mode === 'map');
+  $('view-globe').setAttribute('aria-pressed', String(mode === 'globe'));
+  $('view-map').setAttribute('aria-pressed', String(mode === 'map'));
+  $('globe-wrap').hidden = mode !== 'globe';
+  $('map-wrap').hidden = mode !== 'map';
+  if (mode === 'map') drawMap();
+}
+
+/* ---------------------------------------------------------------- 启动 */
+
+async function load() {
+  try {
+    const r = await fetch('/api/v1/orbit/positions', { cache: 'no-store' });
+    const d = await r.json();
+    state.items = d.items || [];
+    state.at = d.at;
+    $('orbit-count').textContent = d.count + ' 颗';
+    setStatus(`已加载 ${d.count} 颗`, true);
+    refresh();
+    $('globe-loading').hidden = true;
+  } catch (e) {
+    setStatus('加载失败', false);
+  }
+}
+
+$('view-globe').addEventListener('click', () => switchView('globe'));
+$('view-map').addEventListener('click', () => switchView('map'));
+$('btn-full').addEventListener('click', () => toggleFullscreen($('globe-wrap')));
+$('btn-full-map').addEventListener('click', () => toggleFullscreen($('map-wrap')));
+$('sys-filter').addEventListener('change', () => { state.filter = $('sys-filter').value; refresh(); });
+$('map-canvas').addEventListener('click', (ev) => {
+  const rect = ev.target.getBoundingClientRect();
+  const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+  let best = null, bestD = 12;
+  for (const h of mapHits) {
+    const d = Math.hypot(h.x - x, h.y - y);
+    if (d < bestD) { best = h; bestD = d; }
+  }
+  if (best) {
+    const proxy = $('orbit-proxy');
+    proxy.dataset.sv = best.sv;
+    proxy.click();
+  }
+});
+// 列表悬停 -> 地球上对应的点放大 (列表是重建的, 用委托)
+$('orbit-list').addEventListener('pointerover', (ev) => {
+  const li = ev.target.closest('.orbit-item');
+  if (!li || !globe) return;
+  const m = state.items.find((x) => x.sv === li.dataset.sv);
+  if (m) globe.hover(m.sv);
+});
+
+window.addEventListener('resize', () => { if (state.view === 'map') drawMap(); });
+
+// 先把数据/列表画出来, 再初始化 WebGL: 创建上下文要几百毫秒甚至更久,
+// 放在数据前面会让人以为页面卡住了
+load().finally(() => { setTimeout(initGlobe, 30); });

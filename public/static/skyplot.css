@@ -1,0 +1,341 @@
+/* 星空图 (/skyplot)
+ *
+ * 说明: 图面固定用深色底 (和三维地球的舞台一致), 卫星点的星座色在深底上
+ * 对比度最好; 页面其它部分仍跟随深浅色主题。 */
+
+/* 常驻滚动条槽: 页面高度接近视口时, 滚动条出现/消失会让可用宽度来回变 15px,
+ * 画布尺寸随之变化 (又影响页面高度) —— 这是悬停抖动的一个放大器, 直接掐掉。 */
+html { scrollbar-gutter: stable; }
+
+.sky-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px 12px;
+  align-items: end;
+  margin: 0;
+}
+.sky-form .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.sky-form .field > span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.sky-form input,
+.sky-form select {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+/* datetime-local 原生控件有隐式最小宽度(日期+时间+日历图标+箭头),
+ * 列宽不够时会撑破 grid 溢出显示; min-width:0 放开约束让它随列收缩,
+ * 再配合宽屏布局里时间列足够的 minmax 下限 */
+.sky-form input[type="datetime-local"] {
+  min-width: 0;
+  font-variant-numeric: normal;
+}
+.sky-form .field-wide { grid-column: span 2; }
+.sky-form .actions {
+  display: flex;
+  flex-direction: row;       /* .field 默认是 column, 这里要盖回来 */
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
+.sky-form .actions .btn-ghost { white-space: nowrap; }
+
+/* 宽屏: 6 个输入 + 2 个按钮全部收在同一行, 按钮贴右.
+ * 列宽写死 7 列 (5 个数值 + 时间 + 按钮), 否则 auto-fit 会空出一列把
+ * 按钮挤到第二行。5 个数值列最窄 120px (够显示 30.578369 + 上下箭头),
+ * 断点 1120px 按 main 的 1200px 上限反算: 1200-48(页边)-32(卡片)-2(边框)
+ * ≈ 1118 内容宽 > 120*5 + 180 + 6*12 + 164 = 1016, 再窄就走上面的换行版。 */
+@media (min-width: 1120px) {
+  .sky-form {
+    grid-template-columns: repeat(5, minmax(120px, 1fr)) minmax(210px, 1.55fr) auto;
+  }
+  .sky-form .field-wide { grid-column: auto; }
+  .sky-form .actions {
+    grid-column: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 1px;     /* 与 number 输入框底边对齐 */
+  }
+}
+
+/* ---------- 布局 ---------- */
+.sky-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 336px;
+  gap: 16px;
+  align-items: stretch;
+}
+/* 右栏高度跟着左图走: height:0 让它不参与行高计算, min-height:100% 再撑回
+ * 图面那一行的高度; 于是「可见卫星」能吃掉剩余高度, 列表在卡片里滚,
+ * 而不是用固定 420px 把整页顶得比图面还高 (页面出滚动条 + 列表被窗口切掉)。 */
+.sky-side { height: 0; min-height: 100%; }
+.sky-side .card:last-child {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.sky-side .card:last-child h2 { flex: none; }
+@media (max-width: 980px) {
+  .sky-layout { grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .sky-form .field-wide { grid-column: span 1; }
+  /* 竖排时右栏回到正常文档流, 否则会被压成 0 高 */
+  .sky-side { height: auto; min-height: 0; }
+  .sky-side .card:last-child { display: block; }
+  .sky-list { max-height: 420px; }
+}
+
+/* ---------- 图面 ---------- */
+.sky-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: radial-gradient(120% 120% at 50% 45%, #0f2137 0%, #0a1728 45%, #050a12 100%);
+  overflow: hidden;
+}
+#sky-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+.sky-stage[data-fullscreen="1"] {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  border-radius: 0;
+  border: 0;
+  padding: 18px;
+}
+.sky-stage[data-fullscreen="1"] #sky-canvas { margin: auto; }
+
+/* 面板顶栏: 左图例、右按钮 */
+.sky-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* 图例: 星座色 + 可见数, 点一下只留这一星座 */
+.sky-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.sky-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 999px;
+  background: rgba(8, 16, 28, .55);
+  color: #c8d6e6;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+.sky-key:hover { border-color: rgba(255, 255, 255, .34); color: #fff; }
+.sky-key[aria-pressed="true"] {
+  border-color: rgba(255, 255, 255, .6);
+  background: rgba(30, 52, 80, .9);
+  color: #fff;
+}
+.sky-key i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 6px currentColor;
+}
+.sky-key[aria-pressed="false"] { opacity: .45; }
+.sky-key b { font-weight: 600; }
+
+/* 左下角图注 */
+.sky-stamp {
+  position: absolute;
+  left: 14px;
+  bottom: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: rgba(190, 208, 226, .72);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* 右上角按钮: 全屏 / 存图 */
+.sky-tools {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.sky-tool {
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 6px;
+  background: rgba(8, 16, 28, .6);
+  color: #c8d6e6;
+  font-size: 12px;
+  cursor: pointer;
+}
+.sky-tool:hover { border-color: rgba(255, 255, 255, .4); color: #fff; }
+
+/* 悬停提示 */
+.sky-tip {
+  position: absolute;
+  z-index: 5;
+  padding: 6px 9px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 7px;
+  background: rgba(6, 12, 22, .94);
+  color: #e6edf5;
+  font-size: 12px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+}
+.sky-tip strong { font-weight: 600; }
+.sky-tip em { font-style: normal; color: #9fb2c8; }
+.sky-tip[hidden] { display: none; }
+
+/* ---------- 右侧 ---------- */
+.sky-side { display: flex; flex-direction: column; gap: 16px; }
+.sky-side .card { margin: 0; }
+.sky-side .card h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.sky-side .card h2 .count { color: var(--muted); font-size: 13px; font-weight: 400; }
+
+/* 可见卫星列表标题行: 标题 + 排序切换 */
+.sky-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.sky-list-head h2 { margin: 0; }
+.sky-sort {
+  display: inline-flex;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.sky-sort-btn {
+  padding: 2px 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+.sky-sort-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
+.sky-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.sky-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.sky-facts dt { color: var(--muted); }
+.sky-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.sky-detail-btn {
+  margin-top: 12px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.sky-detail-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+.sky-detail-btn[hidden] { display: none; }
+.sky-detail-btn:disabled {
+  opacity: .55;
+  cursor: default;
+}
+.sky-detail-btn:disabled:hover { background: var(--surface); border-color: var(--border); }
+
+.sky-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  /* 高度由右栏剩余空间决定 (见 .sky-layout 注释), 兜底 96px 防止窗口太矮时被压没 */
+  flex: 1 1 auto;
+  min-height: 96px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.sky-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.sky-row:hover { background: var(--accent-soft); }
+.sky-row[aria-selected="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.sky-row i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 6px currentColor;
+}
+.sky-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sky-row .name em { font-style: normal; color: var(--muted); margin-left: 5px; font-size: 12px; }
+.sky-row .vals { color: var(--muted); font-size: 12px; white-space: nowrap; }
+
+.sky-empty { color: var(--muted); font-size: 13px; padding: 6px 2px; }
