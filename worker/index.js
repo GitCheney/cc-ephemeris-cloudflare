@@ -354,7 +354,64 @@ function recordsToRinex(records, nowUnix) {
 // 10 ms CPU 上限; 用 Cache API 在边缘缓存 60 秒, 命中时不占 Worker CPU。
 const CACHEABLE = /^\/(valid\/[a-z]+\.json|api\/v1\/(export\.json|rinex\/nav|b4(_all|_gps|_bds|_glo|_gal)?))$/i;
 
+
+/* ---------------- 定时任务: 同步触发与保活 ----------------
+ * GitHub schedule 触发可能延迟或丢弃, 因此由 Worker Cron Trigger
+ * 兜底: 每 15 分钟检查快照年龄, 超过 10 分钟未更新时通过
+ * GitHub API 触发同步 workflow。每月另提交一次保活记录, 避免
+ * 公开仓库因长期无活动被自动禁用定时任务。
+ * 需要 Worker Secret: GITHUB_TOKEN (公开仓 Contents/Actions 读写)。
+ */
+const GITHUB_REPO = "GitCheney/cc-ephemeris-cloudflare";
+
+async function githubApi(env, path, options = {}) {
+  return fetch(`https://api.github.com/repos/${GITHUB_REPO}${path}`, {
+    ...options,
+    headers: {
+      authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      accept: "application/vnd.github+json",
+      "user-agent": "cc-ephemeris-worker",
+      ...(options.headers || {}),
+    },
+  });
+}
+
+async function triggerSyncIfStale(env) {
+  if (!env.GITHUB_TOKEN) return;
+  const health = await readDoc(env, "health");
+  const age = Math.floor(Date.now() / 1000) - (health?.generated_at_unix || 0);
+  if (health && age < 600) return;
+  await githubApi(env, "/actions/workflows/sync.yml/dispatches", {
+    method: "POST",
+    body: JSON.stringify({ ref: "main" }),
+  });
+}
+
+async function monthlyKeepalive(env) {
+  if (!env.GITHUB_TOKEN) return;
+  const path = "/contents/.github/keepalive.txt";
+  const current = await githubApi(env, path);
+  const sha = current.ok ? (await current.json()).sha : undefined;
+  const content = btoa(new Date().toISOString().replace(/\.\d+Z$/, "Z") + "\n");
+  await githubApi(env, path, {
+    method: "PUT",
+    body: JSON.stringify({
+      message: "chore: monthly keepalive",
+      content,
+      ...(sha ? { sha } : {}),
+    }),
+  });
+}
+
 export default {
+  async scheduled(event, env, ctx) {
+    if (event.cron === "17 3 1 * *") {
+      ctx.waitUntil(monthlyKeepalive(env));
+    } else {
+      ctx.waitUntil(triggerSyncIfStale(env));
+    }
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const cacheable = request.method === "GET" && CACHEABLE.test(url.pathname)
