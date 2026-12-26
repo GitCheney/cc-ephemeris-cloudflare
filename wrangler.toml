@@ -11,3 +11,21 @@ routes = [
 [[kv_namespaces]]
 binding = "EPH_KV"
 id = "c00dd94e15464ce0bfe6e59386060ddb"
+
+# 原 FastAPI 版完整界面: public/ 为静态资源 (页面 HTML + /static/*),
+# Worker 只处理页面路由转发与 API。run_worker_first 确保 API 与页面
+# 路由先走 Worker, 不被静态资源吞掉; /static/* 直接由 assets 托管。
+[assets]
+directory = "./public"
+binding = "ASSETS"
+html_handling = "none"
+run_worker_first = [
+  "/",
+  "/orbit",
+  "/skyplot",
+  "/azEl",
+  "/map",
+  "/valid",
+  "/valid/*",
+  "/api/*",
+]
