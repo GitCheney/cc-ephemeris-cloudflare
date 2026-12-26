@@ -2,7 +2,9 @@
 
 免绑卡、长期免费的公开托管方案：GitHub Actions 定时抓取解析，
 Cloudflare Workers + KV 对外分发。替代 NobleHost / 本地 exe 的常驻进程形态。
-界面与原 FastAPI 版一致（总览 / 有效星历 / 星空图 / 卫星地图 / 三维地球）。
+界面与原 FastAPI 版一致（总览 / 有效星历 / 星空图 / 卫星地图 / 三维地球），
+前端已同步私有仓 main 2026-12-18 版（Galileo INAV/FNAV 双存、
+各星座星历类型/轨道类型子页签）。
 
 ## 架构
 
@@ -81,6 +83,9 @@ scripts/export_snapshot.py     Actions 快照导出 + KV 上传
 
 KV 只写 5 个 key（valid:all / health / meta / stats / systems），
 分系统 valid 文档由 Worker 从 valid:all 内存过滤生成。
+Galileo FNAV 副本不新增 key：内嵌在 valid 文档的 `secondary_items`
+（`count` 仍为主记录口径、GAL 为 INAV，与原版 /valid/all.json 一致），
+写入量保持 480 次/天。
 
 ## 部署步骤
 
@@ -115,8 +120,11 @@ Workers Builds 自动 `npx wrangler deploy`（含 public/ assets 上传）。
 
 ## 与 FastAPI 版的差异
 
-- 快照只有每星最新一条有效星历，无历史库：
-  `/api/v1/ephemeris` 列表/详情只有最新一条（原版为历元历史分页）；
+- 快照只有每星每类型最新一条有效星历，无历史库：
+  `/api/v1/ephemeris` 列表/详情只有最新一条（原版为历元历史分页），
+  但 `include_secondary` / `eph_type` / `orbit` 参数口径与原版一致
+  （GAL INAV/FNAV 双条、BDS GEO/IGSO/MEO、QZSS/NavIC GEO/IGSO 筛选）；
+  RINEX 导出同时含 INAV（Data sources 517）与 FNAV（258），与原版一致。
   `export.json` 非 valid 模式也只导出这批最新记录；
   `orbit/positions` 只含有效星（原版含已过期星并标 stale）。
 - 计算型 API（positions/skyplot/tracks/ground-tracks）只在页面内
