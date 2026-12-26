@@ -2,13 +2,12 @@ name = "cc-ephemeris"
 main = "worker/index.js"
 compatibility_date = "2026-12-01"
 
-# 测试子域名先行，不动现有 eph.bot-chat.eu.org（NobleHost）。
-# 验收通过后再把 route 改到正式子域名。
+# 用户决定直接使用正式域名 eph.bot-chat.eu.org，替换 NobleHost 入口。
+# 部署前先确认 KV 已有数据，避免切换后接口无数据。
 routes = [
-  { pattern = "eph-cf.bot-chat.eu.org", custom_domain = true },
+  { pattern = "eph.bot-chat.eu.org", custom_domain = true },
 ]
 
 [[kv_namespaces]]
 binding = "EPH_KV"
-# 部署前替换为 Cloudflare 控制台创建的 KV namespace ID
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "c00dd94e15464ce0bfe6e59386060ddb"
