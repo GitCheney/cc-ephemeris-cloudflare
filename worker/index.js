@@ -1,6 +1,9 @@
-// CC广播星历服务 Cloudflare Worker 薄 API 层
+// CC广播星历服务 Cloudflare Worker
 // 数据由 GitHub Actions 每 15 分钟生成并写入 KV，本 Worker 只读 KV 返回。
-// 免费档 CPU 10 ms/请求：这里只做 JSON 读取 + age/stale 重算，不做星历解析。
+// 页面与静态资源由 wrangler [assets] (public/) 托管，与原 FastAPI 版界面一致；
+// 计算型 API (orbit/positions、skyplot、tracks 等) 在浏览器端由
+// public/static/cf-shim.js 计算 (Workers 免费档 CPU 10 ms/请求不够)。
+// 本 Worker 只做: 页面路由转发 assets、KV 薄 API、export/RINEX/B4 文本格式化。
 
 const SYSTEM_ALIAS = {
   all: "all",
@@ -17,13 +20,37 @@ const SYSTEM_ALIAS = {
   i: "NAVIC",
 };
 
-function jsonResponse(body, status = 200) {
+// 原版页面路由 -> assets 文件 (/azEl 为星空图别名, 与 main.py 一致)
+const PAGE_FILES = {
+  "/": "/index.html",
+  "/orbit": "/orbit.html",
+  "/skyplot": "/skyplot.html",
+  "/azEl": "/skyplot.html",
+  "/map": "/map.html",
+  "/valid": "/valid.html",
+};
+
+function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "access-control-allow-origin": "*",
-      "cache-control": "public, max-age=60, stale-while-revalidate=300",
+      "cache-control": "public, max-age=60, s-maxage=60, stale-while-revalidate=300",
+      ...extraHeaders,
+    },
+  });
+}
+
+function textResponse(text, filename) {
+  return new Response(text, {
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "access-control-allow-origin": "*",
+      "cache-control": "public, max-age=60, s-maxage=60, stale-while-revalidate=300",
+      ...(filename
+        ? { "content-disposition": `attachment; filename="${filename}"` }
+        : {}),
     },
   });
 }
@@ -59,54 +86,281 @@ function refreshValidDoc(doc, nowUnix) {
   };
 }
 
-function homePage(meta) {
-  const generated = meta?.generated_at || "暂无数据";
-  const count = meta?.valid_count ?? "-";
-  const bySystem = meta?.valid_by_system
-    ? Object.entries(meta.valid_by_system)
-        .map(([k, v]) => `${k} ${v}`)
-        .join(" · ")
-    : "";
-  return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CC广播星历服务</title>
-<style>body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:44rem;padding:0 1rem;line-height:1.7}
-code{background:#f0f0f0;padding:.1rem .35rem;border-radius:.3rem}</style></head>
-<body><h1>CC广播星历服务</h1>
-<p>有效星历 <strong>${count}</strong> 颗（${bySystem}）<br>数据生成时间（UTC）：${generated}</p>
-<p>接口：<code>/valid/all.json</code> <code>/valid/gps.json</code> <code>/valid/bds.json</code>
-<code>/valid/gal.json</code> <code>/valid/glo.json</code> <code>/valid/qzss.json</code>
-<code>/valid/navic.json</code> <code>/api/v1/health</code> <code>/api/v1/stats</code>
-<code>/api/v1/systems</code></p>
-<p>数据源：BKG IGS 广播星历，GitHub Actions 每 15 分钟同步，Cloudflare Workers + KV 分发。</p>
-</body></html>`;
+async function loadValid(env, nowUnix) {
+  const doc = await readDoc(env, "valid:all");
+  if (!doc) return null;
+  return refreshValidDoc(doc, nowUnix);
 }
 
+function normalizeSys(value) {
+  if (!value) return null;
+  const m = {
+    GPS: "GPS", BDS: "BDS", GAL: "GAL", GLO: "GLO", GLONASS: "GLO",
+    QZSS: "QZSS", NAVIC: "NAVIC", IRNSS: "NAVIC",
+  };
+  return m[String(value).toUpperCase()] || null;
+}
+
+function parseTimeParam(value) {
+  if (value == null || value === "") return null;
+  if (/^-?\d+$/.test(value)) return parseInt(value, 10);
+  const t = Date.parse(value);
+  return Number.isNaN(t) ? null : Math.floor(t / 1000);
+}
+
+function truthy(value) {
+  return ["1", "true", "yes", "on"].includes(String(value).toLowerCase());
+}
+
+// GitHub Actions cron 为 UTC 每小时 3/18/33/48 分 (sync.yml), 据此推算下次同步,
+// 供首页倒计时 (原版由 APScheduler 给出)。
+function syncMeta(nowUnix) {
+  const marks = [3, 18, 33, 48];
+  const d = new Date(nowUnix * 1000);
+  let next = null;
+  for (const m of marks) {
+    const t = Date.UTC(
+      d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), m,
+    ) / 1000;
+    if (t > nowUnix) { next = t; break; }
+  }
+  if (next == null) {
+    next = Date.UTC(
+      d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours() + 1, 3,
+    ) / 1000;
+  }
+  return {
+    interval_minutes: 15,
+    next_sync_at: next,
+    next_sync_in: Math.max(0, next - nowUnix),
+  };
+}
+
+/* ---------------- B4-JSON 加注帧 (b4.py 移植) ---------------- */
+const B4_SYS_ITYPE = { GPS: 0, BDS: 1, GLO: 2, GAL: 3 };
+
+function b4Int(v) {
+  return v == null ? null : Math.trunc(v);
+}
+
+function b4Frame(cmd, payload) {
+  const body = JSON.stringify(payload);
+  const length = new TextEncoder().encode(body).length;
+  return `FF${String(length).padStart(4, "0")}${cmd}${body}`;
+}
+
+function b4Kepler(rec, itype, cmd) {
+  const p = rec.params;
+  const payload = {
+    iType: itype,
+    iPRN: rec.prn,
+    week: p.wire_week ?? null,
+    IODC: cmd === 626 ? (p.iodnav ?? p.iode ?? null) : (p.iodc ?? null),
+    toc: b4Int(rec.toc),
+    af2: p.af2 ?? null,
+    af1: p.af1 ?? null,
+    af0: p.af0 ?? null,
+    delta_n: p.delta_n ?? null,
+    m0: p.m0 ?? null,
+    crs: p.crs ?? null,
+    cuc: p.cuc ?? null,
+    cus: p.cus ?? null,
+    cic: p.cic ?? null,
+    cis: p.cis ?? null,
+    crc: p.crc ?? null,
+    e: p.e ?? null,
+    sqrtA: p.sqrt_a ?? null,
+    toe: b4Int(rec.toe),
+    Omega0: p.omega0 ?? null,
+    i0: p.i0 ?? null,
+    w: p.omega ?? null,
+    Omega_d: p.omega_dot ?? null,
+    tgd: p.tgd ?? null,
+    Idot: p.idot ?? null,
+  };
+  if (cmd === 606) {
+    payload.IODE = b4Int(p.iode);
+    payload.AODO = b4Int(p.aodo);
+  }
+  return b4Frame(cmd, payload);
+}
+
+function b4Glonass(rec) {
+  const p = rec.params;
+  // valid 文档的 tau_n 已由 record_to_api 取负为 ICD TauN, 与 b4.py 口径一致
+  return b4Frame(607, {
+    iType: 2,
+    iPRN: rec.prn,
+    tb: p.tb ?? null,
+    x: p.pos_x ?? null,
+    y: p.pos_y ?? null,
+    z: p.pos_z ?? null,
+    xd: p.vel_x ?? null,
+    yd: p.vel_y ?? null,
+    zd: p.vel_z ?? null,
+    xdd: p.acc_x ?? null,
+    ydd: p.acc_y ?? null,
+    zdd: p.acc_z ?? null,
+    tn: p.tau_n ?? null,
+    facc: p.gamma_n ?? null,
+    NA: 0,
+    N4: b4Int(p.n4),
+  });
+}
+
+function buildB4(items, sys, sv) {
+  const frames = [];
+  for (const item of items) {
+    if (!(item.sys in B4_SYS_ITYPE)) continue;
+    if (sys && item.sys !== sys) continue;
+    if (sv && item.sv !== sv) continue;
+    if (item.sys === "GLO") frames.push(b4Glonass(item));
+    else if (item.sys === "GAL") frames.push(b4Kepler(item, 3, 626));
+    else frames.push(b4Kepler(item, B4_SYS_ITYPE[item.sys], 606));
+  }
+  return frames;
+}
+
+/* ---------------- RINEX 3.04 NAV 导出 (rinex.py records_to_rinex 移植) ---------------- */
+function fmt19(v) {
+  if (v == null) return " ".repeat(19);
+  // Python f"{v:19.12e}": JS toExponential(12) 指数为 e+2 两位, Python 为 e+02
+  const s = Number(v).toExponential(12).replace(
+    /e([+-])(\d)$/, "e$10$2",
+  );
+  return s.padStart(19, " ");
+}
+
+function fmtEpoch(epochUtc) {
+  const d = new Date(epochUtc * 1000);
+  const p2 = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()} ${p2(d.getUTCMonth() + 1)} ${p2(d.getUTCDate())} `
+    + `${p2(d.getUTCHours())} ${p2(d.getUTCMinutes())} ${p2(d.getUTCSeconds())}`;
+}
+
+function recordsToRinex(records, nowUnix) {
+  const now = new Date(nowUnix * 1000);
+  const p2 = (n) => String(n).padStart(2, "0");
+  const stamp = `${now.getUTCFullYear()}${p2(now.getUTCMonth() + 1)}${p2(now.getUTCDate())} `
+    + `${p2(now.getUTCHours())}${p2(now.getUTCMinutes())}${p2(now.getUTCSeconds())} UTC`;
+  const out = [
+    "     3.04           N: GNSS NAV DATA    M: MIXED            RINEX VERSION / TYPE",
+    `${"eph-service".padEnd(20)}${"BKG".padEnd(20)}${stamp.padStart(20)} PGM / RUN BY / DATE`,
+    "                                                            END OF HEADER",
+  ];
+  for (const rec of records) {
+    const params = rec.params;
+    const sv = rec.sv.padStart(3, " ");
+    if (rec.sys === "GLO") {
+      // valid 文档 tau_n 为 ICD TauN, RINEX 写回 -TauN (原版直接读库原值)
+      const tauN = params.tau_n == null ? null : -params.tau_n;
+      out.push(
+        `${sv} ${fmtEpoch(rec.epoch_utc)}`
+        + `${fmt19(tauN)}${fmt19(params.gamma_n)}${fmt19(params.tb)}`,
+      );
+      const extras = [params.health, params.freq_num, params.age_op];
+      ["x", "y", "z"].forEach((axis, k) => {
+        const p = params[`pos_${axis}`];
+        const v = params[`vel_${axis}`];
+        const a = params[`acc_${axis}`];
+        out.push("    " + [
+          fmt19(p == null ? null : p / 1000),
+          fmt19(v == null ? null : v / 1000),
+          fmt19(a == null ? null : a / 1000),
+          fmt19(extras[k]),
+        ].join(""));
+      });
+      continue;
+    }
+    out.push(
+      `${sv} ${fmtEpoch(rec.epoch_utc)}`
+      + `${fmt19(params.af0)}${fmt19(params.af1)}${fmt19(params.af2)}`,
+    );
+    const toe = rec.toe || 0.0;
+    const lines = [
+      [rec.iode, params.crs, params.delta_n, params.m0],
+      [params.cuc, params.e, params.cus, params.sqrt_a],
+      [toe, params.cic, params.omega0, params.cis],
+      [params.i0, params.crc, params.omega, params.omega_dot],
+    ];
+    if (rec.sys === "GPS") {
+      lines.push([params.idot, params.l2_codes, rec.week, params.l2_pflag]);
+      lines.push([params.ura, params.health, params.tgd, params.iodc]);
+    } else if (rec.sys === "GAL") {
+      lines.push([params.idot, 258, rec.week, 0]);
+      lines.push([params.ura, params.health, params.bgd_e5a, params.bgd_e5b]);
+    } else if (rec.sys === "QZSS" || rec.sys === "NAVIC") {
+      lines.push([params.idot, null, rec.week, null]);
+      lines.push([params.ura, params.health, params.tgd, params.iodc]);
+    } else if (rec.sys === "BDS") {
+      lines.push([params.idot, params.aode, rec.week, params.aodc]);
+      lines.push([params.ura, params.health, params.bgd_b1i, params.bgd_b2i]);
+    } else {
+      lines.push([params.idot, null, rec.week, null]);
+      lines.push([params.ura, params.health, null, null]);
+    }
+    lines.push([
+      params.ttm != null ? params.ttm : 999900000,
+      params.fit_interval, null, null,
+    ]);
+    for (const fields of lines) {
+      out.push("    " + fields.map(fmt19).join(""));
+    }
+  }
+  return out.join("\n") + "\n";
+}
+
+/* ---------------- 路由 ---------------- */
+// 重格式化路由 (RINEX/B4/export/valid) 本地实测约 1-5 ms, 接近免费档
+// 10 ms CPU 上限; 用 Cache API 在边缘缓存 60 秒, 命中时不占 Worker CPU。
+const CACHEABLE = /^\/(valid\/[a-z]+\.json|api\/v1\/(export\.json|rinex\/nav|b4(_all|_gps|_bds|_glo|_gal)?))$/i;
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const cacheable = request.method === "GET" && CACHEABLE.test(url.pathname)
+      && typeof caches !== "undefined";
+    if (cacheable) {
+      const hit = await caches.default.match(request);
+      if (hit) return hit;
+    }
+    const response = await handleRequest(request, env);
+    if (cacheable && response.status === 200 && ctx?.waitUntil) {
+      ctx.waitUntil(caches.default.put(request, response.clone()));
+    }
+    return response;
+  },
+};
+
+async function handleRequest(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const nowUnix = Math.floor(Date.now() / 1000);
+    const q = url.searchParams;
 
-    if (path === "/") {
-      const meta = await readDoc(env, "meta");
-      return new Response(homePage(meta), {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "public, max-age=60, stale-while-revalidate=300",
-        },
+    // 页面: 转发 assets 静态文件 (/valid?download=1 为 JSON 下载, 与原版一致)
+    if (path in PAGE_FILES && !(path === "/valid" && truthy(q.get("download")))) {
+      if (env.ASSETS) {
+        const assetUrl = new URL(PAGE_FILES[path], url.origin);
+        return env.ASSETS.fetch(new Request(assetUrl, request));
+      }
+      return jsonResponse({ detail: "assets 未绑定" }, 503);
+    }
+    if (path === "/valid" && truthy(q.get("download"))) {
+      const doc = await loadValid(env, nowUnix);
+      if (!doc) return jsonResponse({ detail: "数据尚未生成" }, 503);
+      return jsonResponse(doc, 200, {
+        "content-disposition": 'attachment; filename="valid_all.json"',
       });
     }
 
     const validMatch = path.match(/^\/valid\/([a-z]+)\.json$/i);
     if (validMatch) {
       const sys = SYSTEM_ALIAS[validMatch[1].toLowerCase()];
-      if (!sys) return jsonResponse({ detail: "未知的星座" }, 404);
+      if (!sys) return jsonResponse({ detail: `未知的星座: ${validMatch[1]}` }, 404);
       // KV 只存 valid:all（省写入额度），分系统在此内存过滤
-      const doc = await readDoc(env, "valid:all");
-      if (!doc) return jsonResponse({ detail: "数据尚未生成" }, 503);
-      const refreshed = refreshValidDoc(doc, nowUnix);
+      const refreshed = await loadValid(env, nowUnix);
+      if (!refreshed) return jsonResponse({ detail: "数据尚未生成" }, 503);
       if (sys === "all") return jsonResponse(refreshed);
       const items = refreshed.items.filter((i) => i.sys === sys);
       return jsonResponse({
@@ -122,30 +376,161 @@ export default {
       if (!health) return jsonResponse({ status: "no_data" }, 503);
       const age = nowUnix - (health.generated_at_unix || 0);
       const status = age > 3600 ? "degraded" : health.status;
+      // 补齐原版首页依赖字段 (uptime/sync/storage/boot_sync), 形状与 main.py 一致
       return jsonResponse(
-        { ...health, status, snapshot_age_seconds: age },
+        {
+          ...health,
+          status,
+          snapshot_age_seconds: age,
+          uptime_seconds: age,
+          sync: syncMeta(nowUnix),
+          boot_sync: { state: "done" },
+          mqtt: { enabled: false, connected: false, broker: null, topic: null },
+          storage: {
+            last_flush_at: health.generated_at || null,
+            last_sync_status: health.sync?.status === "error" ? "error" : "ok",
+            last_sync_error: health.sync?.status === "error"
+              ? (health.sync?.message || "同步失败") : null,
+            last_sync_records: health.sync?.records_parsed ?? null,
+          },
+        },
         status === "ok" ? 200 : 503,
       );
     }
 
-    if (path === "/api/v1/stats" || path === "/api/v1/systems") {
-      const doc = await readDoc(env, path.endsWith("stats") ? "stats" : "systems");
+    if (path === "/api/v1/stats") {
+      const doc = await readDoc(env, "stats");
+      if (!doc) return jsonResponse({ detail: "数据尚未生成" }, 503);
+      return jsonResponse({ ...doc, sync: syncMeta(nowUnix) });
+    }
+
+    if (path === "/api/v1/systems") {
+      const doc = await readDoc(env, "systems");
       if (!doc) return jsonResponse({ detail: "数据尚未生成" }, 503);
       return jsonResponse(doc);
     }
 
     if (path === "/api/v1/ephemeris") {
-      // 与 FastAPI 版的差异：这里只返回每颗星最新一条有效星历，不支持历史查询
-      const doc = await readDoc(env, "valid:all");
-      if (!doc) return jsonResponse({ detail: "数据尚未生成" }, 503);
-      const refreshed = refreshValidDoc(doc, nowUnix);
-      const sys = url.searchParams.get("sys")?.toUpperCase();
-      const items = sys
-        ? refreshed.items.filter((i) => i.sys === sys)
-        : refreshed.items;
-      return jsonResponse({ total: items.length, items });
+      // 直连 API 时的兜底实现: 每星最新一条有效星历 + sys/sv/时间过滤分页。
+      // 页面内请求由 cf-shim.js 在浏览器端拦截计算, 不走这里。
+      const refreshed = await loadValid(env, nowUnix);
+      if (!refreshed) return jsonResponse({ detail: "数据尚未生成" }, 503);
+      const sys = normalizeSys(q.get("sys"));
+      const sv = q.get("sv");
+      const from = parseTimeParam(q.get("from"));
+      const to = parseTimeParam(q.get("to"));
+      const limit = Math.min(1000, Math.max(1, parseInt(q.get("limit") || "100", 10) || 100));
+      const offset = Math.max(0, parseInt(q.get("offset") || "0", 10) || 0);
+      const rows = refreshed.items.filter((it) =>
+        (!sys || it.sys === sys)
+        && (!sv || it.sv === sv)
+        && (from == null || it.epoch_utc >= from)
+        && (to == null || it.epoch_utc <= to));
+      const page = rows.slice(offset, offset + limit).map(
+        ({ age_seconds, stale, ...rest }) => rest,
+      );
+      return jsonResponse({
+        total: rows.length, limit, offset,
+        has_more: offset + page.length < rows.length,
+        items: page,
+      });
+    }
+
+    if (path === "/api/v1/export.json") {
+      // 快照只有每星最新一条: valid=1 返回 valid 文档, 否则同批数据按
+      // sys/sv/历元范围过滤后以原版 export 形状返回 (无历史记录可导出)。
+      const refreshed = await loadValid(env, nowUnix);
+      if (!refreshed) return jsonResponse({ detail: "数据尚未生成" }, 503);
+      const sys = normalizeSys(q.get("sys"));
+      const sv = q.get("sv");
+      const rows = refreshed.items.filter((it) =>
+        (!sys || it.sys === sys) && (!sv || it.sv === sv));
+      if (q.get("valid") != null && truthy(q.get("valid"))) {
+        return jsonResponse({
+          ...refreshed,
+          count: rows.length,
+          items: rows,
+          filter: { ...refreshed.filter, sys, sv },
+        });
+      }
+      const from = parseTimeParam(q.get("from"));
+      const to = parseTimeParam(q.get("to"));
+      const items = rows
+        .filter((it) => (from == null || it.epoch_utc >= from)
+          && (to == null || it.epoch_utc <= to))
+        .sort((a, b) => a.epoch_utc - b.epoch_utc)
+        .map(({ age_seconds, stale, ...rest }) => rest);
+      return jsonResponse({
+        generated_at: new Date(nowUnix * 1000).toISOString().replace(/\.\d+Z$/, "Z"),
+        source: "CC广播星历服务",
+        filter: { sys, sv, valid: false, from, to },
+        count: items.length,
+        total: items.length,
+        truncated: false,
+        limit: 10000,
+        items,
+      });
+    }
+
+    if (path === "/api/v1/rinex/nav") {
+      const refreshed = await loadValid(env, nowUnix);
+      if (!refreshed) return jsonResponse({ detail: "数据尚未生成" }, 503);
+      const sys = normalizeSys(q.get("sys"));
+      const sv = q.get("sv");
+      const from = parseTimeParam(q.get("from"));
+      const to = parseTimeParam(q.get("to"));
+      const rows = refreshed.items
+        .filter((it) => (!sys || it.sys === sys)
+          && (!sv || it.sv === sv)
+          && (from == null || it.epoch_utc >= from)
+          && (to == null || it.epoch_utc <= to))
+        .sort((a, b) => (a.epoch_utc - b.epoch_utc)
+          || (a.sv < b.sv ? -1 : a.sv > b.sv ? 1 : 0));
+      return textResponse(recordsToRinex(rows, nowUnix), "brdc_last.rnx");
+    }
+
+    const b4Match = path.match(/^\/api\/v1\/(b4|b4_all|b4_gps|b4_bds|b4_glo|b4_gal)$/);
+    if (b4Match) {
+      const refreshed = await loadValid(env, nowUnix);
+      if (!refreshed) return jsonResponse({ detail: "数据尚未生成" }, 503);
+      const sysByRoute = {
+        b4_gps: "GPS", b4_bds: "BDS", b4_glo: "GLO", b4_gal: "GAL",
+      };
+      const sys = sysByRoute[b4Match[1]] || normalizeSys(q.get("sys"));
+      const frames = buildB4(refreshed.items, sys, q.get("sv"));
+      const text = frames.join("\n") + (frames.length ? "\n" : "");
+      return new Response(text, {
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "access-control-allow-origin": "*",
+          "cache-control": "public, max-age=60, s-maxage=60, stale-while-revalidate=300",
+          "content-disposition": 'inline; filename="b4.txt"',
+        },
+      });
+    }
+
+    if (path === "/api/v1/sync/status") {
+      const health = await readDoc(env, "health");
+      if (!health) return jsonResponse({ detail: "数据尚未生成" }, 503);
+      const age = nowUnix - (health.generated_at_unix || 0);
+      return jsonResponse({
+        status: health.sync?.status || "unknown",
+        message: health.sync?.message || null,
+        last_sync_at: health.generated_at || null,
+        snapshot_age_seconds: age,
+        valid_count: health.valid_count ?? null,
+        hosting: "github-actions+cloudflare-workers-kv",
+        ...syncMeta(nowUnix),
+      });
+    }
+
+    if (path === "/api/v1/sync") {
+      // Cloudflare 版同步由 GitHub Actions 定时触发, 无手动触发入口
+      return jsonResponse(
+        { detail: "Cloudflare 版不支持手动同步, 由 GitHub Actions 每 15 分钟自动同步" },
+        501,
+      );
     }
 
     return jsonResponse({ detail: "not found", path }, 404);
-  },
-};
+}
