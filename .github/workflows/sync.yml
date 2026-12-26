@@ -1,0 +1,50 @@
+name: sync-ephemeris-to-cloudflare-kv
+
+# 公开仓使用标准 runner 不计费分钟；私有仓每月 2000 分钟不够 15 分钟一次。
+# 本仓公开，但星历解析源码在私有仓，运行时用 PAT 拉取，不进入公开仓。
+on:
+  schedule:
+    # 避开整点拥堵，BKG 每 15 分钟更新后 3 分钟再拉
+    - cron: "3,18,33,48 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ephemeris-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout public glue repo
+        uses: actions/checkout@v4
+
+      - name: Checkout private ephemeris source
+        uses: actions/checkout@v4
+        with:
+          repository: GitCheney/broadcast-ephemeris-service
+          token: ${{ secrets.PRIVATE_REPO_PAT }}
+          path: private-src-repo
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        # export_snapshot 只用标准库 + 私有包；私有包依赖见其 requirements
+        run: pip install -r private-src-repo/requirements.txt
+
+      - name: Sync BKG and upload snapshot to KV
+        env:
+          EPH_SRC: private-src-repo/src
+          EPH_DB_PATH: ${{ runner.temp }}/ephemeris.db
+          EPH_CACHE_DIR: ${{ runner.temp }}/cache
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: python scripts/export_snapshot.py --out out --upload-kv
