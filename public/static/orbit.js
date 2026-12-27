@@ -10,15 +10,13 @@
  */
 const EARTH_R_KM = 6371.0088;
 const ALT_K = 0.05;              // 高度压缩系数: r_viz = 1 + ALT_K * ln(1 + 高度/地球半径)
-const SYS = {
-  GPS: { name: 'GPS', color: '#4d9eff' },
-  BDS: { name: 'BDS', color: '#ff5f9e' },
-  GAL: { name: 'GAL', color: '#35d07f' },
-  GLO: { name: 'GLO', color: '#f0a92b' },
-  QZSS: { name: 'QZSS', color: '#2fd6d0' },
-  NAVIC: { name: 'NAVIC', color: '#ff7a5c' },
+const COLORS = {
+  GPS: '#4d9eff', BDS: '#ff5f9e', GLO: '#f0a92b', GAL: '#35d07f', QZSS: '#2fd6d0', NAVIC: '#ff7a5c',
 };
-const ORDER = ['GPS', 'BDS', 'GAL', 'GLO', 'QZSS', 'NAVIC'];
+const legend = new Map([...document.querySelectorAll('#globe-legend button')].map(
+  (button) => [button.dataset.system, button],
+));
+const ORDER = [...legend.keys()];
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -41,7 +39,7 @@ function fmtBeijing(unix) {
 function fmtLatLon(lat, lon) {
   return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'} ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? 'E' : 'W'}`;
 }
-const colorOf = (sys) => (SYS[sys] || {}).color || '#9db4d0';
+const colorOf = (sys) => COLORS[sys] || '#9db4d0';
 const visible = () => state.filter ? state.items.filter((x) => x.sys === state.filter) : state.items;
 
 /* 高度 -> 显示半径。真实比例下 GPS 在 4.2 R、GEO 在 6.6 R, 全画进画面
@@ -58,78 +56,69 @@ function toXYZ(lat, lon, r) {
 
 /* ---------------------------------------------------------------- 列表 / 图例 */
 
-function renderList() {
+function renderList(rows) {
   const ul = $('orbit-list');
-  const rows = visible().slice().sort((a, b) => (ORDER.indexOf(a.sys) - ORDER.indexOf(b.sys)) || a.sv.localeCompare(b.sv));
-  ul.innerHTML = '';
+  $('orbit-count').textContent = rows.length + ' 颗';
   const frag = document.createDocumentFragment();
   rows.forEach((it) => {
     const li = document.createElement('li');
-    li.className = 'orbit-item';
-    li.dataset.sv = it.sv;
-    li.title = `点击查看 ${it.sv} 的历元历史与星历参数`;
-    li.style.setProperty('--c', colorOf(it.sys));
-    li.innerHTML =
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'orbit-item';
+    button.dataset.sv = it.sv;
+    button.title = `点击查看 ${it.sv} 的历元历史与星历参数`;
+    button.style.setProperty('--c', colorOf(it.sys));
+    button.innerHTML =
       `<span class="oi-dot"></span>` +
       `<span class="oi-sv">${it.sv}</span>` +
       `<span class="oi-sys">${it.sys}</span>` +
       `<span class="oi-pos">${fmtLatLon(it.lat, it.lon)}</span>`;
+    const flag = legend.get(it.sys)?.querySelector('img');
+    if (flag) button.querySelector('.oi-sys').prepend(flag.cloneNode());
+    li.appendChild(button);
     frag.appendChild(li);
   });
-  ul.appendChild(frag);
+  ul.replaceChildren(frag);
+  ul.scrollTop = 0;
 }
 
+// 图例始终显示全量星座计数，选中星座后仍可直接切换到其他星座。
 function renderLegend() {
-  const box = $('globe-legend');
-  const rows = visible();
   const counts = {};
-  rows.forEach((it) => { counts[it.sys] = (counts[it.sys] || 0) + 1; });
-  box.innerHTML = '';
-  ORDER.filter((s) => counts[s]).forEach((s) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'legend-item' + (state.filter === s ? ' is-on' : '');
-    b.style.setProperty('--c', SYS[s].color);
-    b.innerHTML = `<span class="legend-dot"></span>${SYS[s].name}<span class="legend-n">${counts[s]}</span>`;
-    b.addEventListener('click', () => {
-      state.filter = state.filter === s ? '' : s;
-      $('sys-filter').value = state.filter;
-      refresh();
-    });
-    box.appendChild(b);
+  state.items.forEach(({ sys }) => { counts[sys] = (counts[sys] || 0) + 1; });
+  legend.forEach((button, sys) => {
+    button.disabled = false;
+    button.setAttribute('aria-pressed', String(state.filter === sys));
+    button.querySelector('.legend-n').textContent = counts[sys] || 0;
   });
 }
 
-function renderStamp() {
-  const rows = visible();
+function renderStamp(rows) {
   const stale = rows.filter((x) => x.stale).length;
-  const time = fmtBeijing(state.at).slice(5, 16);
-  const text = `截至 ${time}（北京时间） · ${rows.length} 颗在轨` + (stale ? ` · ${stale} 颗超龄` : '');
-  $('globe-stamp').textContent = text;
-  const ms = $('map-stamp');
-  if (ms) ms.textContent = text;
+  $('stamp-time').textContent = `北京时间 ${fmtBeijing(state.at).slice(5, 16)}`;
+  $('stamp-total').textContent = rows.length;
+  $('stamp-stale').textContent = stale;
+  $('stamp-stale').classList.toggle('warning', stale > 0);
 }
 
 function refresh() {
-  renderList();
+  const rows = visible();
+  renderList(rows);
   renderLegend();
-  renderStamp();
-  if (globe) globe.setData(visible());
+  renderStamp(rows);
+  if (globe) globe.setData(rows);
   if (state.view === 'map') drawMap();
 }
 
 /* ---------------------------------------------------------------- 2D 地图 */
 
 function drawMap() {
-  const stage = $('map-wrap');
   const cv = $('map-canvas');
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = stage.clientWidth, h = stage.clientHeight;
+  const w = cv.clientWidth, h = cv.clientHeight;
   if (!w || !h) return;
   cv.width = Math.round(w * dpr);
   cv.height = Math.round(h * dpr);
-  cv.style.width = w + 'px';
-  cv.style.height = h + 'px';
   const g = cv.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -205,7 +194,7 @@ function makeEarthCanvas(pxW) {
 
   // 海洋: 上下略暗, 中间偏亮, 让两极不至于死黑
   const og = g.createLinearGradient(0, 0, 0, H);
-  og.addColorStop(0, '#091320'); og.addColorStop(0.5, '#0f1f31'); og.addColorStop(1, '#091320');
+  og.addColorStop(0, '#102339'); og.addColorStop(0.5, '#194468'); og.addColorStop(1, '#102339');
   g.fillStyle = og; g.fillRect(0, 0, W, H);
 
   const X = (lon) => (lon + 180) / 360 * W;
@@ -233,15 +222,15 @@ function makeEarthCanvas(pxW) {
     // 先填陆块, 再用同色描边把相邻国家的抗锯齿细缝补上
     for (const poly of geo.polys) {
       pathOf([poly]);
-      g.fillStyle = '#c3cad5';
+      g.fillStyle = '#a9c7d9';
       g.fill();
-      g.strokeStyle = '#c3cad5';
+      g.strokeStyle = '#a9c7d9';
       g.lineWidth = 2.2 * S;
       g.stroke();
     }
     // 国界 / 海岸线
     pathOf(geo.polys);
-    g.strokeStyle = 'rgba(66,82,104,.52)';
+    g.strokeStyle = 'rgba(47,87,117,.52)';
     g.lineWidth = 1.4 * S;
     g.stroke();
   }
@@ -257,7 +246,7 @@ function makeEarthCanvas(pxW) {
   g.textBaseline = 'middle';
   labels.forEach(([text, lat, lon, sea]) => {
     g.font = `500 ${Math.round((sea ? 42 : 38) * S)}px "Microsoft YaHei", "PingFang SC", sans-serif`;
-    g.fillStyle = sea ? 'rgba(128,154,186,.38)' : 'rgba(52,66,86,.52)';
+    g.fillStyle = sea ? 'rgba(165,207,235,.48)' : 'rgba(31,64,88,.64)';
     g.fillText(text, X(lon), Y(lat));
   });
 
@@ -280,7 +269,7 @@ function makeMarkerTexture(THREE, hex) {
   g.fillStyle = glow;
   g.beginPath(); g.arc(c, c, c, 0, Math.PI * 2); g.fill();
 
-  g.beginPath(); g.arc(c, c, s * 0.152, 0, Math.PI * 2);
+  g.beginPath(); g.arc(c, c, s * 0.18, 0, Math.PI * 2);
   g.fillStyle = hex; g.fill();
   g.lineWidth = s * 0.055; g.strokeStyle = 'rgba(4,9,16,.72)'; g.stroke();
   g.beginPath(); g.arc(c - s * 0.045, c - s * 0.045, s * 0.042, 0, Math.PI * 2);
@@ -311,7 +300,6 @@ async function initGlobe() {
     showFallback('三维渲染模块加载失败');
     return;
   }
-  const stage = $('globe-wrap');
   const host = $('globe');
   if (!host) return;
 
@@ -344,7 +332,7 @@ async function initGlobe() {
   let tween = null;
 
   /* 地球 */
-  const texW = stage.clientWidth >= 720 ? 4096 : 2048;
+  const texW = host.clientWidth >= 720 ? 4096 : 2048;
   const earthTex = new THREE.CanvasTexture(makeEarthCanvas(texW));
   earthTex.colorSpace = THREE.LinearSRGBColorSpace;
   earthTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -383,7 +371,7 @@ async function initGlobe() {
         // 边缘: 只加不压, 混深色会在球边上糊出一圈黑边
         float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 4.0);
         col = mix(col, vec3(0.44, 0.64, 0.96), fres * 0.14);
-        col += uRim * fres * 0.62;
+        col += uRim * fres * 0.43;
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
@@ -403,8 +391,8 @@ async function initGlobe() {
     grd.addColorStop(0, 'rgba(60,120,230,0)');
     grd.addColorStop(f(0.90), 'rgba(70,135,240,0)');
     grd.addColorStop(f(0.96), 'rgba(90,158,255,0.16)');
-    grd.addColorStop(f(1.00), 'rgba(106,174,255,0.34)');
-    grd.addColorStop(f(1.05), 'rgba(80,145,244,0.18)');
+    grd.addColorStop(f(1.00), 'rgba(106,184,255,0.28)');
+    grd.addColorStop(f(1.05), 'rgba(80,155,244,0.14)');
     grd.addColorStop(f(1.16), 'rgba(60,120,225,0.09)');
     grd.addColorStop(f(1.34), 'rgba(48,100,205,0.03)');
     grd.addColorStop(1, 'rgba(40,90,190,0)');
@@ -459,8 +447,8 @@ async function initGlobe() {
 
   /* 卫星标记 */
   const markerTex = {};
-  ORDER.forEach((s) => { markerTex[s] = makeMarkerTexture(THREE, SYS[s].color); });
-  const spacing = 0.039;
+  ORDER.forEach((s) => { markerTex[s] = makeMarkerTexture(THREE, COLORS[s]); });
+  const spacing = 0.056;
   const markers = [];
   const markerGroup = new THREE.Group();
   world.add(markerGroup);
@@ -587,7 +575,7 @@ async function initGlobe() {
     }
     const list = $('orbit-list');
     [...list.querySelectorAll('.orbit-item')].forEach((li) => {
-      li.classList.toggle('is-hover', !!m && li.dataset.sv === m.sv);
+      li.classList.toggle('is-hover', !!m && li.dataset.sv === m.item.sv);
     });
   }
 
@@ -625,7 +613,7 @@ async function initGlobe() {
       const mat = new THREE.SpriteMaterial({
         map: markerTex[it.sys] || markerTex.GPS,
         transparent: true, depthWrite: false,
-        opacity: it.stale ? 0.42 : 1,
+        opacity: it.stale ? 0.74 : 1,
       });
       const sprite = new THREE.Sprite(mat);
       const base = spacing * (it.stale ? 0.86 : 1);
@@ -641,7 +629,7 @@ async function initGlobe() {
   /* ---------- 渲染循环 ---------- */
   let last = performance.now();
   function resize() {
-    const w = stage.clientWidth, h = stage.clientHeight;
+    const w = host.clientWidth, h = host.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
@@ -654,7 +642,7 @@ async function initGlobe() {
     const half = Math.min(vHalf, hHalf);
     dBase = 1 / Math.sin(half * 0.84);
   }
-  new ResizeObserver(resize).observe(stage);
+  new ResizeObserver(resize).observe(host);
   resize();
 
   function animate(now) {
@@ -693,13 +681,12 @@ async function initGlobe() {
   }
   requestAnimationFrame(animate);
 
-  /* ---------- 覆盖层按钮 ---------- */
+  /* ---------- 观测工具栏 ---------- */
   $('btn-spin').addEventListener('click', () => {
     state.autoRotate = !state.autoRotate;
     const b = $('btn-spin');
-    b.classList.toggle('is-on', state.autoRotate);
     b.setAttribute('aria-pressed', String(state.autoRotate));
-    b.textContent = state.autoRotate ? '自转' : '已暂停';
+    b.querySelector('span').textContent = state.autoRotate ? '自转' : '已暂停';
   });
   $('btn-reset').addEventListener('click', () => {
     let dyaw = YAW0 - view.yaw;
@@ -713,12 +700,11 @@ async function initGlobe() {
   });
   if (!state.autoRotate) {
     const b = $('btn-spin');
-    b.classList.remove('is-on');
     b.setAttribute('aria-pressed', 'false');
-    b.textContent = '已暂停';
+    b.querySelector('span').textContent = '已暂停';
   }
   // 双击地球任意位置也能进出全屏
-  host.addEventListener('dblclick', () => toggleFullscreen(stage));
+  host.addEventListener('dblclick', toggleFullscreen);
 
   globe = {
     setData,
@@ -734,7 +720,8 @@ async function initGlobe() {
 
 /* ---------------------------------------------------------------- 全屏 */
 
-function toggleFullscreen(stage) {
+function toggleFullscreen() {
+  const stage = $('orbit-stage');
   if (!stage) return;
   const doc = document;
   const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement;
@@ -752,10 +739,9 @@ function toggleFullscreen(stage) {
 
 function onFullscreenChange() {
   const on = !!(document.fullscreenElement || document.webkitFullscreenElement);
-  [...document.querySelectorAll('#btn-full, #btn-full-map')].forEach((b) => {
-    b.classList.toggle('is-on', on);
-    b.textContent = on ? '退出全屏' : '全屏';
-  });
+  const button = $('btn-full');
+  button.setAttribute('aria-pressed', String(on));
+  button.querySelector('span').textContent = on ? '退出全屏' : '全屏';
   // 二维地图是手绘画布, 尺寸要跟着重算; 三维地球由 ResizeObserver 处理
   if (state.view === 'map') requestAnimationFrame(drawMap);
 }
@@ -765,7 +751,7 @@ document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 function showFallback(reason) {
   const note = $('globe-fallback');
   if (note) { note.hidden = false; note.textContent = reason + '，已切到二维地图。'; }
-  state.view = 'map';
+  $('view-globe').disabled = true;
   switchView('map');
 }
 
@@ -781,6 +767,7 @@ function switchView(mode) {
   $('view-map').classList.toggle('is-active', mode === 'map');
   $('view-globe').setAttribute('aria-pressed', String(mode === 'globe'));
   $('view-map').setAttribute('aria-pressed', String(mode === 'map'));
+  $('btn-spin').hidden = $('btn-reset').hidden = mode !== 'globe';
   $('globe-wrap').hidden = mode !== 'globe';
   $('map-wrap').hidden = mode !== 'map';
   if (mode === 'map') drawMap();
@@ -791,22 +778,31 @@ function switchView(mode) {
 async function load() {
   try {
     const r = await fetch('/api/v1/orbit/positions', { cache: 'no-store' });
+    if (!r.ok) throw new Error('卫星位置请求失败');
     const d = await r.json();
-    state.items = d.items || [];
+    state.items = (d.items || []).sort((a, b) => ORDER.indexOf(a.sys) - ORDER.indexOf(b.sys) || a.sv.localeCompare(b.sv));
+    $('sys-filter').disabled = false;
     state.at = d.at;
-    $('orbit-count').textContent = d.count + ' 颗';
     setStatus(`已加载 ${d.count} 颗`, true);
     refresh();
-    $('globe-loading').hidden = true;
   } catch (e) {
     setStatus('加载失败', false);
+    $('stamp-time').textContent = '卫星位置加载失败，请刷新重试';
+    $('sys-filter').disabled = true;
   }
 }
 
 $('view-globe').addEventListener('click', () => switchView('globe'));
 $('view-map').addEventListener('click', () => switchView('map'));
-$('btn-full').addEventListener('click', () => toggleFullscreen($('globe-wrap')));
-$('btn-full-map').addEventListener('click', () => toggleFullscreen($('map-wrap')));
+$('btn-full').addEventListener('click', toggleFullscreen);
+legend.forEach((button, sys) => {
+  button.style.setProperty('--c', colorOf(sys));
+  button.addEventListener('click', () => {
+    state.filter = state.filter === sys ? '' : sys;
+    $('sys-filter').value = state.filter;
+    refresh();
+  });
+});
 $('sys-filter').addEventListener('change', () => { state.filter = $('sys-filter').value; refresh(); });
 $('map-canvas').addEventListener('click', (ev) => {
   const rect = ev.target.getBoundingClientRect();
@@ -826,9 +822,9 @@ $('map-canvas').addEventListener('click', (ev) => {
 $('orbit-list').addEventListener('pointerover', (ev) => {
   const li = ev.target.closest('.orbit-item');
   if (!li || !globe) return;
-  const m = state.items.find((x) => x.sv === li.dataset.sv);
-  if (m) globe.hover(m.sv);
+  globe.hover(li.dataset.sv);
 });
+$('orbit-list').addEventListener('pointerleave', () => globe?.hover(null));
 
 window.addEventListener('resize', () => { if (state.view === 'map') drawMap(); });
 

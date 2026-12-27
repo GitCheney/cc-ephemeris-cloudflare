@@ -1,6 +1,5 @@
-/* 有效星历页 (Cloudflare 版): 原版由 Jinja 服务端渲染表格,
- * 这里改为浏览器端从 /valid/all.json 渲染, DOM 结构/类名与原版
- * templates/valid.html 逐项一致, valid.css 与 valid.js 双栏逻辑原样复用。
+/* 有效星历页: 浏览器端从 /valid/all.json 渲染分组表格,
+ * 双栏布局由 valid.js 处理。
  */
 const NAMES = { GPS: 'GPS', BDS: '北斗', GAL: 'Galileo', GLO: 'GLONASS', QZSS: 'QZSS', NAVIC: 'NavIC' };
 const COLORS = { GPS: '#58a6ff', BDS: '#f778ba', GAL: '#3fb950', GLO: '#d29922', QZSS: '#00b8a9', NAVIC: '#ff6b6b' };
@@ -69,7 +68,7 @@ function sectionHtml(sys, items) {
     beijing(it.epoch_utc).slice(0, 10) === beijing(items[0].epoch_utc).slice(0, 10)
     && beijingIso(it.last_seen_at).slice(0, 10) === beijingIso(items[0].last_seen_at).slice(0, 10));
   const b4 = B4_SYS[sys];
-  return `<section class="results" aria-label="${esc(sys)}">
+  return `<section class="glass results" aria-label="${esc(sys)}">
     <div class="results-head">
       <i class="sys-dot" style="--c:${COLORS[sys] || '#8b949e'}"></i>
       <h2>${esc(NAMES[sys] || sys)}</h2>
@@ -90,7 +89,6 @@ function sectionHtml(sys, items) {
 
 async function main() {
   const mainEl = document.getElementById('valid-main');
-  const subEl = document.getElementById('valid-sub');
   try {
     const r = await fetch('/valid/all.json', { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -101,17 +99,19 @@ async function main() {
     for (const s of Object.keys(groups)) {
       if (!ORDER.includes(s)) grouped.push([s, groups[s]]);
     }
-    if (subEl) {
-      subEl.textContent = `每颗卫星最新一条、健康且未过期 · 共 ${doc.count} 颗`
-        + ` · 基准时刻 ${beijing(doc.filter && doc.filter.at)} 北京时间（UTC+8）`;
-    }
+    const countEl = document.getElementById('valid-count');
+    const sysEl = document.getElementById('valid-systems');
+    const atEl = document.getElementById('valid-at');
+    if (countEl) countEl.textContent = `${doc.count} 颗`;
+    if (sysEl) sysEl.textContent = `${grouped.length} 个`;
+    if (atEl) atEl.textContent = beijing(doc.filter && doc.filter.at);
     mainEl.innerHTML = grouped.length
       ? grouped.map(([sys, items]) => sectionHtml(sys, items)).join('')
-      : '<p class="card-note">暂无有效星历, 等待 GitHub Actions 下一次同步（每 15 分钟）。</p>';
+      : '<p class="glass panel card-note">暂无有效星历，请等待下一次同步。</p>';
     // 表格渲染完再加载原版双栏布局逻辑 (它在加载时扫描 .split)
-    await import('./valid.js?v=202612061315');
+    await import('./valid.js?v=20261227');
   } catch (e) {
-    mainEl.innerHTML = `<p class="card-note">加载失败：${esc(e.message)}，请稍后刷新。</p>`;
+    mainEl.innerHTML = `<p class="glass panel card-note">加载失败：${esc(e.message)}，请稍后刷新。</p>`;
   }
 }
 

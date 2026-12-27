@@ -47,7 +47,8 @@ async function loadTiles() {
     const extra = Math.max(0, allTotal - (s.total || 0));
     if (extra && bySys.GAL != null) bySys.GAL += extra;
     const sysKeys = Object.keys(bySys);
-    $('tile-total-note').textContent = sysKeys.length
+    $('tile-total-note').textContent = sysKeys.length ? '已入库记录' : '暂无数据';
+    $('tile-total-note').title = sysKeys.length
       ? sysKeys.map((k) => k + ' ' + num(bySys[k])).join(' · ')
       : '暂无数据';
 
@@ -56,13 +57,15 @@ async function loadTiles() {
 
     $('tile-valid').textContent = num(v.count);
     $('tile-valid-note').textContent = v.filter && v.filter.at
-      ? '基准 ' + fmtBeijing(v.filter.at) + ' 北京时间（UTC+8）'
+      ? '基准 ' + fmtBeijing(v.filter.at).slice(11) + ' · 北京时间'
       : '基准时刻未知';
 
-    $('tile-latest').textContent = fmtIso(s.latest_received_at);
+    const received = fmtIso(s.latest_received_at);
+    $('tile-latest').textContent = received.slice(11) || '—';
+    $('tile-date').textContent = received.slice(0, 10) + ' · 北京时间';
 
     const up = $('uptime');
-    up.textContent = '运行 ' + Math.floor(h.uptime_seconds / 3600) + 'h '
+    up.textContent = Math.floor(h.uptime_seconds / 3600) + 'h '
       + Math.floor((h.uptime_seconds % 3600) / 60) + 'm';
 
     // 下次同步时刻: health 与 stats 都给了一份, 缺一个还能用另一个兜底
@@ -72,6 +75,7 @@ async function loadTiles() {
 
     const st = $('sync-status');
     const storage = h.storage || {};
+    $('last-sync').textContent = fmtIso(storage.last_flush_at);
     // last_sync_status 是同步任务最后一次的结果; 只有 last_flush_at 的话,
     // 主源断流/500 之后状态还会挂在上一次成功的时刻, 看起来一切正常
     const failed = storage.last_sync_status === 'error';
@@ -754,18 +758,20 @@ function tickNextSync() {
   if (!el) return;
 
   const at = state.nextSyncAt;
-  if (!at) { el.textContent = '下次同步 —'; return; }
+  const countdown = $('sync-rest');
+  countdown.textContent = '';
+  if (!at) { el.textContent = '—'; return; }
 
   const left = at - Date.now() / 1000;
   if (left <= 0) { el.textContent = '正在同步…'; return; }
 
   const mins = Math.floor(left / 60);
   const secs = Math.floor(left % 60);
-  // 头部空间有限, 用 mm:ss 而不是「x 分 y 秒」
   const rest = mins > 0
     ? `${mins}:${String(secs).padStart(2, '0')}`
     : `${Math.ceil(left)} 秒`;
-  el.textContent = `下次同步 ${fmtBeijing(at).slice(11, 16)} · 剩 ${rest}`;
+  el.textContent = fmtBeijing(at).slice(11, 16);
+  countdown.textContent = `剩 ${rest}`;
   el.title = `下一次定时同步 ${fmtBeijing(at)}（北京时间）`
     + '，按 18 分钟等间隔（对齐 00:00 UTC）';
 }

@@ -1,72 +1,68 @@
-/* 三维地球页 — 深色"视窗"风格 (与站内浅色卡片形成对比) */
-
+/* 地球、地图共用工具栏和状态栏，只有中间的画布随可用空间伸缩。 */
 .orbit-main {
-  --orbit-h: clamp(460px, calc(100vh - 218px), 880px);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 306px;
-  gap: 16px;
-  align-items: start;
-  max-width: 1560px;
-  padding: 18px 24px 24px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 306px; gap: 16px; align-items: start;
 }
-
-/* --- 舞台: 三维 / 二维共用 --- */
 .orbit-stage {
-  position: relative;
-  height: var(--orbit-h);
-  background: radial-gradient(120% 100% at 50% 42%, #0b1725 0%, #070d17 52%, #04070d 100%);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  overflow: hidden;
-  isolation: isolate;
+  container-type: inline-size;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr);
+  height: var(--orbit-h); overflow: hidden; color: #e5f2ff;
+  background: radial-gradient(ellipse at 50% 44%, #16314e, #091524 65%, #070f1c);
+  border: 1px solid var(--light-edge); box-shadow: 0 10px 28px #122e481c;
 }
-#globe { position: absolute; inset: 0; cursor: grab; }
+.orbit-stage:fullscreen { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+#globe-wrap, #map-wrap { position: relative; min-height: 0; overflow: hidden; }
+#globe { position: absolute; inset: 0; cursor: grab; touch-action: none; }
 #globe:active { cursor: grabbing; }
 #globe canvas { display: block; }
-#map-wrap canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+#map-canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
 
-/* 全屏: 舞台自己铺满屏幕, 页面头部与侧栏自然被盖在外面 */
-.orbit-stage:fullscreen { width: 100vw; height: 100vh; border: 0; border-radius: 0; background: #05080f; }
-.orbit-stage:fullscreen .globe-controls { top: 18px; right: 20px; }
-.orbit-stage:fullscreen .globe-legend { left: 20px; bottom: 18px; }
-.orbit-stage:fullscreen .globe-stamp { bottom: 17px; }
-
-.globe-ui { position: absolute; inset: 0; pointer-events: none; }
-
-/* --- 右上角控制 --- */
-.globe-controls { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; pointer-events: auto; }
-.globe-btn {
-  padding: 5px 12px; border: 1px solid rgba(122,158,204,.30); border-radius: 999px;
-  background: rgba(12,21,34,.58); color: #c3d5ea; font: inherit; font-size: 12px;
-  line-height: 1.5; cursor: pointer; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-  transition: background .15s, border-color .15s, color .15s;
+.globe-toolbar, .globe-stamp {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+  background: linear-gradient(115deg, #43678b50, #1c35504a);
 }
-.globe-btn:hover { background: rgba(26,44,68,.78); color: #eaf3ff; border-color: rgba(122,158,204,.55); }
-.globe-btn.is-on { background: rgba(47,129,247,.88); border-color: rgba(47,129,247,.9); color: #fff; }
-.globe-btn:focus-visible { outline: 2px solid #6aa9ff; outline-offset: 2px; }
-
-/* --- 图例 --- */
-.globe-legend { position: absolute; left: 14px; bottom: 13px; display: flex; flex-wrap: wrap; gap: 4px 12px; pointer-events: auto; }
-.legend-item {
-  display: inline-flex; align-items: center; gap: 5px; padding: 1px 2px;
-  border: 0; background: none; color: #aebfd4; font: inherit; font-size: 11.5px;
-  font-variant-numeric: tabular-nums; cursor: pointer; opacity: .92;
+.globe-toolbar { justify-content: space-between; border-bottom: 1px solid #b6daff24; }
+.globe-controls { display: flex; gap: 6px; }
+.globe-legend { display: grid; grid-template-columns: repeat(6, auto); gap: 4px; }
+.globe-btn, .legend-item {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  border: 1px solid transparent; border-radius: 9px; min-height: 32px;
+  color: inherit; white-space: nowrap; cursor: pointer;
+  transition: background .16s, border-color .16s;
 }
-.legend-item:hover { color: #eaf3ff; }
-.legend-item.is-on { color: #fff; }
-.legend-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 6px var(--c); }
-.legend-n { color: #7d92ab; font-size: 10.5px; }
-.legend-item.is-on .legend-n { color: #cfe0f2; }
-
-/* --- 底部时间戳 --- */
-.globe-stamp {
-  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
-  margin: 0; padding: 3px 12px; border: 1px solid rgba(110,146,192,.24); border-radius: 999px;
-  background: rgba(9,16,27,.6); color: #9fb4cc; font-size: 11.5px; line-height: 1.6;
-  white-space: nowrap; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-  pointer-events: none;
+.globe-toolbar .globe-btn {
+  padding: 4px 9px; font-size: 12px; background: #c1dfff12; border-color: #d0e8ff36;
+  box-shadow: inset 0 1px #ffffff0d;
 }
-#map-wrap .globe-stamp { color: #a9bdd4; }
+.globe-toolbar .icon, .stamp-time .icon { width: 15px; height: 15px; }
+.globe-toolbar .legend-item { padding: 3px 5px; background: transparent; font-size: 11px; font-weight: 620; }
+.globe-toolbar button:hover { background: #d1ebff1c; border-color: #c8e4ff47; }
+.globe-toolbar button[aria-pressed="true"] { background: #367ac666; border-color: #91c8ff91; color: white; }
+.globe-toolbar .legend-item[aria-pressed="true"] { border-color: var(--c); background: color-mix(in srgb, var(--c) 19%, transparent); }
+.globe-toolbar button:focus-visible { outline: 2px solid #8fc9ff; outline-offset: 1px; }
+.legend-dot, .oi-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c); box-shadow: 0 0 5px var(--c); }
+.legend-n { color: #bdd2e7; font-weight: 500; }
+.legend-item img, .oi-sys img { border-radius: 2px; box-shadow: 0 0 0 1px #819db450; }
+.globe-stamp { flex-wrap: wrap; gap: 4px 16px; border-top: 1px solid #b6daff24; color: #b6cde2; font-size: 12px; }
+.stamp-time { display: inline-flex; align-items: center; gap: 7px; margin-right: auto; }
+.globe-stamp b { color: #eaf6ff; font-weight: 650; }
+#stamp-stale.warning { color: #ffca7b; }
+
+/* 全屏、侧栏和窗口宽度不一致，按观测窗口本身的宽度换行。 */
+@container (max-width: 850px) {
+  .globe-legend { grid-template-columns: repeat(3, 1fr); gap: 2px; }
+  .globe-toolbar .legend-item { justify-content: start; min-height: 29px; }
+}
+@container (max-width: 565px) {
+  .globe-toolbar { flex-direction: column; gap: 7px; padding: 8px; }
+  .globe-legend { width: 100%; }
+  .globe-toolbar .legend-item { justify-content: center; padding-inline: 1px; gap: 4px; min-height: 32px; }
+  .globe-toolbar .globe-btn { min-height: 34px; }
+  .globe-stamp { padding: 8px 12px; font-size: 11px; gap: 3px 10px; }
+}
+@container (max-width: 360px) {
+  .globe-stamp { justify-content: center; }
+  .stamp-time { width: 100%; justify-content: center; }
+}
 
 /* --- 悬停提示 --- */
 .globe-tip {
@@ -91,63 +87,45 @@
 @media (prefers-reduced-motion: reduce) { .globe-loading span { animation-duration: 2.4s; } }
 
 .globe-fallback {
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  margin: 0; color: #93a9c4; font-size: 13px; text-align: center; padding: 24px;
+  position: absolute; top: 8px; width: 100%; margin: 0; color: #b6cde2;
+  font-size: 12px; text-align: center; pointer-events: none;
 }
 
-/* --- 侧栏 --- */
-.orbit-side {
-  display: flex; flex-direction: column; gap: 8px; height: var(--orbit-h);
-  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-  padding: 14px; overflow: hidden;
-}
-.orbit-side h2 { margin: 0; font-size: 15px; display: flex; align-items: baseline; gap: 6px; }
-.orbit-side h2 span { color: var(--muted); font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; }
-.side-filter {
-  display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted);
-}
-.side-filter select {
-  flex: 1; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px;
-  background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px;
-}
+/* 卫星列表 */
+.orbit-side { display: flex; flex-direction: column; gap: 12px; height: var(--orbit-h); padding: 15px; }
+.orbit-side h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.orbit-side h2 span { color: var(--blue); font-size: 12px; font-weight: 600; }
+.orbit-side .side-filter { grid-template-columns: auto 1fr; align-items: center; gap: 10px; font-size: 13px; }
+.orbit-side .side-filter select { border-radius: 10px; cursor: pointer; }
 .orbit-list {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 0 2px 0 0;
-  font-size: 12px; font-variant-numeric: tabular-nums;
   scrollbar-width: thin; scrollbar-color: var(--border) transparent;
 }
-.orbit-list::-webkit-scrollbar { width: 6px; }
-.orbit-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
-.orbit-item {
-  display: grid; grid-template-columns: 10px 42px 42px 1fr; align-items: center; gap: 4px;
-  padding: 4px 5px; border-radius: 6px; cursor: pointer; color: var(--text);
+.orbit-list:empty::before { content: "暂无卫星位置"; display: block; padding: 24px 0; text-align: center; color: var(--muted); }
+.orbit-list li + li { border-top: 1px solid var(--line); }
+.orbit-list .orbit-item {
+  display: grid; grid-template-columns: 7px 34px 1fr auto; align-items: center; gap: 6px;
+  width: 100%; padding: 8px 6px; border: none; border-radius: 8px; cursor: pointer;
+  background: transparent; text-align: left; font-size: 12px;
 }
-.orbit-item + .orbit-item { border-top: 1px solid var(--border); }
-.orbit-item:hover, .orbit-item.is-hover { background: var(--accent-soft); }
-.oi-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 5px var(--c); }
-.oi-sv { font-weight: 600; }
-.oi-sys { color: var(--muted); font-size: 11px; }
-.oi-pos { color: var(--muted); text-align: right; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.side-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; border-top: 1px solid var(--border); padding-top: 8px; }
+.orbit-item:hover, .orbit-item.is-hover, .orbit-item:focus-visible { background: var(--sheet); box-shadow: inset 3px 0 var(--c); }
+.oi-sv { font-weight: 650; }
+.oi-sys, .oi-pos { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.oi-sys { display: inline-flex; align-items: center; gap: 5px; }
+.side-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.65; border-top: 1px solid var(--line); padding-top: 10px; }
 
 /* --- 头部 --- */
 .view-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .view-btn { padding: 6px 13px; background: var(--surface); color: var(--text); border: 0; font: inherit; font-size: 13.5px; cursor: pointer; }
+.view-btn:disabled { opacity: .52; cursor: not-allowed; }
 .view-btn + .view-btn { border-left: 1px solid var(--border); }
 .view-btn.is-active { background: var(--accent); color: #fff; }
 
-@media (max-width: 1080px) {
-  .orbit-main { grid-template-columns: minmax(0, 1fr) 258px; padding: 14px 16px 18px; }
+@media (max-width: 1100px) {
+  .orbit-page .orbit-main { --orbit-h: clamp(460px, 64dvh, 640px); grid-template-columns: minmax(0, 1fr); }
+  .orbit-side { height: 400px; }
 }
-@media (max-width: 900px) {
-  .orbit-main { --orbit-h: clamp(400px, 62vh, 640px); grid-template-columns: 1fr; }
-  .orbit-side { height: auto; max-height: 360px; }
-  .globe-legend { left: 12px; bottom: 11px; }
-  .globe-stamp { bottom: 11px; font-size: 11px; }
-}
-@media (max-width: 620px) {
-  .globe-controls { top: 9px; right: 9px; }
-  .globe-stamp { display: none; }
-  .globe-legend { bottom: 9px; right: 9px; }
-  .oi-pos { display: none; }
-  .orbit-item { grid-template-columns: 10px 42px 1fr; }
+@media (max-width: 640px) {
+  .orbit-side { padding: 12px; }
+  .orbit-list .orbit-item { padding-block: 11px; }
 }

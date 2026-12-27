@@ -7,10 +7,6 @@
  * 过去, 两栏时收紧行距并隐去日期前缀, 让 8 列仍能排下。
  */
 
-.valid-main { max-width: 1720px; padding-top: 10px; }
-/* 页头压紧一点, 把高度留给表格 */
-.page-head { padding: 12px 20px; }
-
 /* ---------- 星座小节 ---------- */
 .results { margin-bottom: 20px; }
 .results-head { display: flex; align-items: center; gap: 9px; padding: 0 2px 8px; }

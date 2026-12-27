@@ -1,0 +1,52 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 224" fill="none">
+  <defs>
+    <radialGradient id="aura"><stop stop-color="#9ecce9" stop-opacity=".75"/><stop offset="1" stop-color="#b5ddf6" stop-opacity="0"/></radialGradient>
+    <radialGradient id="sphere" cx=".29" cy=".15" r=".92">
+      <stop stop-color="#f9fdff" stop-opacity=".86"/><stop offset=".36" stop-color="#d6ecfa" stop-opacity=".62"/>
+      <stop offset=".68" stop-color="#9bc0da" stop-opacity=".72"/><stop offset=".94" stop-color="#78a3c4" stop-opacity=".78"/><stop offset="1" stop-color="#d7f0ff"/>
+    </radialGradient>
+    <linearGradient id="rim" x2=".8" y2="1"><stop stop-color="#fff"/><stop offset=".6" stop-color="#c4e6fa"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <linearGradient id="orbit"><stop stop-color="#7baccd" stop-opacity=".1"/><stop offset=".36" stop-color="#3f7ca5"/><stop offset="1" stop-color="#fcfeff"/></linearGradient>
+    <linearGradient id="cell" x2=".65" y2="1"><stop stop-color="#5b8caf"/><stop offset=".48" stop-color="#305879"/><stop offset="1" stop-color="#22415e"/></linearGradient>
+    <linearGradient id="metal" x2=".25" y2="1"><stop stop-color="#fff"/><stop offset=".52" stop-color="#cee1ee"/><stop offset="1" stop-color="#6c93b0"/></linearGradient>
+    <linearGradient id="edge" x2=".45" y2="1"><stop stop-color="#7699af"/><stop offset="1" stop-color="#365573"/></linearGradient>
+    <clipPath id="disk"><circle r="137"/></clipPath>
+    <pattern id="cells" width="13" height="12" patternUnits="userSpaceOnUse"><path d="M0 0h13v12" stroke="#b6d2e8" stroke-width=".8"/></pattern>
+    <g id="array">
+      <rect x="-1" y="-1" width="80" height="39" rx="1" fill="url(#edge)"/>
+      <path d="M0 0h78v36H0z" fill="url(#cell)"/><path d="M0 0h78v36H0z" fill="url(#cells)"/>
+      <path d="M0 0h78M26 0v36M52 0v36" stroke="#d7eef9" stroke-width="1.5"/><path d="M0 36h78" stroke="#7aa6c7"/>
+    </g>
+  </defs>
+  <ellipse cx="384" cy="124" rx="306" ry="226" fill="url(#aura)"/>
+  <g transform="translate(420 164) rotate(-17)">
+    <ellipse rx="255" ry="59" stroke="#fff" stroke-opacity=".78"/>
+    <ellipse rx="238" ry="46" stroke="#699bc0" stroke-opacity=".5" stroke-dasharray="3 6"/>
+    <circle r="137" fill="url(#sphere)" stroke="url(#rim)" stroke-width="2"/>
+    <g clip-path="url(#disk)" stroke="#4983aa" stroke-opacity=".38" stroke-width=".8">
+      <ellipse rx="53" ry="137"/><ellipse rx="99" ry="137"/><ellipse rx="127" ry="137"/>
+      <path d="M0-137V137M-137 0q137 52 274 0M-132-37q132 51 264 0M-115-75q115 46 230 0M-87-106q87 34 174 0M-49-128q49 18 98 0M-133 40q133 47 266 0M-111 80q111 41 222 0"/>
+    </g>
+    <path d="M-255 0a255 59 0 0 0 510 0" stroke="url(#orbit)" stroke-width="1.6"/>
+    <path d="M-238 0a238 46 0 0 0 476 0" stroke="#f2faff" stroke-width="1" stroke-dasharray="3 6"/>
+    <circle cx="-204" cy="35" r="4" stroke="#f6fbff" stroke-width="1.5" fill="#679dc1"/>
+  </g>
+  <path d="M146 215C137 119 332 54 563 14" stroke="#6e9fc2" stroke-opacity=".7" stroke-dasharray="2 5"/>
+  <path d="M146 215C134 134 335 58 580 20" stroke="#f4fbff" stroke-width="1.6"/>
+  <g transform="translate(323 91) rotate(-20)">
+    <path d="M-54 0H54" stroke="#456585" stroke-width="8"/><path d="M-54-2H54" stroke="#b2cfdf" stroke-width="3"/>
+    <g transform="translate(-120 -12) skewY(-4)"><use href="#array"/></g>
+    <g transform="translate(42 -21) skewY(-4)"><use href="#array"/></g>
+    <path d="m-31-23 45-6 15 11-45 8z" fill="#f2fbff" stroke="#91acc2"/>
+    <path d="m-31-23 15 13v43l-15-14z" fill="url(#edge)" stroke="#64819a"/>
+    <path d="m-16-10 45-8v44l-45 7z" fill="url(#metal)" stroke="#6d8fa8"/>
+    <path d="M-12-5l36-6v32l-36 6z" fill="#aac6d9" stroke="#e8f6ff"/>
+    <path d="M-6 0l24-4v18l-24 4z" fill="#4b6c89" stroke="#607e97"/>
+    <path d="M-2-1v18m6-19v18m6-19v18m5-19v18" stroke="#bbd2e2" stroke-width="1"/>
+    <path d="M-7-25v-12m0 1-13-6m13 6 13-9" stroke="#456783" stroke-width="2"/>
+    <path d="M-19 20l-7 12m0-4-7 10" stroke="#517591" stroke-width="3"/>
+    <path d="M-49 23q-1 35 35 26z" fill="url(#metal)" stroke="#668ba3"/>
+    <path d="M-49 23q22-4 35 26-21 1-35-26z" fill="#f0f9ff" stroke="#a7c3d5"/>
+    <path d="m-33 35-6 9" stroke="#5d819d" stroke-width="1.5"/><circle cx="-39" cy="44" r="2" fill="#497091"/>
+  </g>
+</svg>
