@@ -1,0 +1,958 @@
+// 后台管理: 与原 FastAPI 版 (admin.py / traffic.py / storage.py) 等价实现。
+// 鉴权: 固定账号 + PBKDF2-HMAC-SHA256 (600,000 次) 哈希, 与原版相同常量。
+// Workers WebCrypto 的 PBKDF2 上限为 100,000 次, 无法在 Worker 内校验
+// 600,000 次哈希, 因此由登录页在浏览器端按相同参数派生密钥, 再以
+// 一次性 nonce 的 HMAC 证明登录; Worker 只校验证明, 不接收明文密码。
+// 会话、登录限流、访问统计存 D1 (binding: DB), 存储管理对象为 KV。
+
+const COOKIE = "cc_admin";
+const SESSION_TTL = 8 * 3600;
+const ADMIN_USERNAME = "cc";
+const SALT_HEX = "c16ef25d713075260441c4a24bcf1e02";
+const PASSWORD_HASH_HEX =
+  "a147aa00bd31bca12f92eee2c6457c4c42a18df0172caaf12372f7f84a40e15b";
+const PBKDF2_ITERATIONS = 600000;
+const PERIODS = [7, 30, 90];
+const PREVIEW_LIMIT = 64 * 1024;
+const DOWNLOAD_LIMIT = 32 * 1024 * 1024;
+const KV_QUOTA_BYTES = 1024 * 1024 * 1024; // Workers KV 免费额度 1 GiB
+const CRITICAL_KEYS = new Set(["valid:all", "health", "meta", "stats", "systems"]);
+const KEY_LABELS = {
+  "valid:all": "有效星历快照",
+  health: "健康状态",
+  meta: "同步元数据",
+  stats: "统计快照",
+  systems: "系统清单",
+};
+const PAGES = {
+  "/": "总览",
+  "/valid": "有效星历",
+  "/skyplot": "星空图",
+  "/azEl": "星空图（别名）",
+  "/map": "卫星地图",
+  "/orbit": "三维地球",
+};
+const API_ROUTES = new Set([
+  "/api/v1/stats", "/api/v1/systems", "/api/v1/ephemeris",
+  "/api/v1/orbit/positions", "/api/v1/skyplot", "/api/v1/orbit/tracks",
+  "/api/v1/orbit/ground-tracks", "/api/v1/export.json", "/api/v1/rinex/nav",
+  "/api/v1/b4", "/api/v1/b4_all", "/api/v1/b4_gps", "/api/v1/b4_bds",
+  "/api/v1/b4_glo", "/api/v1/b4_gal", "/api/v1/sync", "/api/v1/sync/status",
+]);
+const COUNTRY_NAMES = {
+  CN: "中国", HK: "香港", TW: "台湾", MO: "澳门", US: "美国", JP: "日本",
+  KR: "韩国", SG: "新加坡", DE: "德国", GB: "英国", FR: "法国",
+  NL: "荷兰", AU: "澳大利亚", CA: "加拿大", IN: "印度", RU: "俄罗斯",
+};
+
+const SCHEMA = [
+  "CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, secret TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS attempts (visitor TEXT NOT NULL, at INTEGER NOT NULL)",
+  `CREATE TABLE IF NOT EXISTS traffic (
+     hour INTEGER, route TEXT, page INTEGER, status INTEGER, visitor TEXT,
+     region TEXT, isp TEXT, hits INTEGER NOT NULL, elapsed REAL NOT NULL,
+     PRIMARY KEY (hour, route, page, status, visitor, region, isp)
+   ) WITHOUT ROWID`,
+  "CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS login_nonces (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)",
+];
+
+/* ---------------- 基础工具 ---------------- */
+const encoder = new TextEncoder();
+
+function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return out;
+}
+
+function bytesToHex(bytes) {
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function randomHex(n) {
+  return bytesToHex(crypto.getRandomValues(new Uint8Array(n)));
+}
+
+function randomToken() {
+  // 与 secrets.token_urlsafe(32) 相同形状: 32 字节 base64url, 43 字符
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function sha256Hex(text) {
+  return bytesToHex(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
+}
+
+async function hmacHex(keyBytes, message) {
+  const key = await crypto.subtle.importKey(
+    "raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+  );
+  return bytesToHex(await crypto.subtle.sign("HMAC", key, encoder.encode(message)));
+}
+
+function timingSafeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function fmtInt(n) {
+  return Math.round(Number(n) || 0).toLocaleString("en-US");
+}
+
+// Jinja2 filesizeformat(true) 口径: 二进制单位, 1 位小数
+function fmtSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} Byte${n === 1 ? "" : "s"}`;
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let value = n;
+  let unit = "Bytes";
+  for (const u of units) {
+    value /= 1024;
+    unit = u;
+    if (value < 1024) break;
+  }
+  return `${value.toFixed(1)} ${unit}`;
+}
+
+// 北京时间格式化 (UTC+8 平移后取 UTC 字段)
+function beijingParts(unixSeconds) {
+  const d = new Date((unixSeconds + 8 * 3600) * 1000);
+  const p2 = (n) => String(n).padStart(2, "0");
+  return {
+    date: `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`,
+    time: `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`,
+    hm: `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`,
+    md: `${p2(d.getUTCMonth() + 1)}/${p2(d.getUTCDate())}`,
+    hourLabel: `${p2(d.getUTCHours())}:00`,
+  };
+}
+
+function beijingStamp(unixSeconds) {
+  const p = beijingParts(unixSeconds);
+  return `${p.date} ${p.time}`;
+}
+
+// 北京时间今天 0 点往前 days-1 天的起始 epoch 小时 (统计/保留窗口)
+function windowStartHour(nowUnix, days) {
+  const shifted = nowUnix + 8 * 3600;
+  const midnightShifted = Math.floor(shifted / 86400) * 86400;
+  return Math.floor((midnightShifted - 8 * 3600 - (days - 1) * 86400) / 3600);
+}
+
+/* ---------------- D1 ---------------- */
+const dbReady = new WeakMap();
+
+async function ensureDb(env) {
+  if (!env.DB) throw new Error("D1 binding DB 未配置");
+  if (!dbReady.has(env.DB)) {
+    dbReady.set(env.DB, (async () => {
+      await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+      const row = await env.DB.prepare("SELECT secret FROM settings WHERE id=1").first();
+      if (!row) {
+        await env.DB.prepare("INSERT OR IGNORE INTO settings VALUES(1, ?)")
+          .bind(randomHex(32)).run();
+      }
+      const saved = await env.DB.prepare("SELECT secret FROM settings WHERE id=1").first();
+      return saved.secret;
+    })());
+  }
+  try {
+    return await dbReady.get(env.DB);
+  } catch (err) {
+    dbReady.delete(env.DB);
+    throw err;
+  }
+}
+
+async function visitorId(env, ip) {
+  const secret = await ensureDb(env);
+  const digest = await hmacHex(hexToBytes(secret), ip || "unknown");
+  return digest.slice(0, 32); // 原版取 HMAC 前 16 字节
+}
+
+function clientIp(request) {
+  // CF-Connecting-IP 由 Cloudflare 边缘设置, 不采信客户端转发头
+  const raw = request.headers.get("cf-connecting-ip") || "";
+  return raw.replace(/^::ffff:/i, "");
+}
+
+function classifyIp(ip) {
+  if (!ip) return "unknown";
+  if (ip === "::1" || ip.startsWith("127.")) return "loopback";
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(ip)) return "private";
+  if (/^(f[cd]|fe[89ab])/i.test(ip)) return "private";
+  return "public";
+}
+
+function regionOf(request, ip) {
+  const kind = classifyIp(ip);
+  if (kind === "loopback") return ["本机", "本地网络"];
+  if (kind === "private") return ["内网或保留地址", "非公网"];
+  const cf = request.cf || {};
+  const parts = [];
+  if (cf.country) parts.push(COUNTRY_NAMES[cf.country] || cf.country);
+  if (cf.region) parts.push(cf.region);
+  if (cf.city && cf.city !== cf.region) parts.push(cf.city);
+  const area = [...new Set(parts)].join(" · ");
+  if (area) return [area, cf.asOrganization || "未知"];
+  if (kind === "unknown") return ["未知来源", "未知"];
+  return [`公网 IPv${ip.includes(":") ? 6 : 4} · 未识别`, "未知"];
+}
+
+/* ---------------- 访问统计 ---------------- */
+// 路由归一化与原版 FastAPI route.path 口径一致; 未知路径不计入。
+export function trafficRoute(path, method) {
+  if (method !== "GET" && method !== "POST") return null;
+  if (path === "/api/v1/health") return null; // 健康检查不计 (原版一致)
+  if (path in PAGES) return { route: path, page: true };
+  if (/^\/valid\/[a-z]+\.json$/i.test(path)) return { route: "/valid/{key}.json", page: false };
+  if (/^\/api\/v1\/ephemeris\/[^/]+$/.test(path)) return { route: "/api/v1/ephemeris/{sv}", page: false };
+  if (API_ROUTES.has(path)) return { route: path, page: false };
+  return null;
+}
+
+let prunedDay = null;
+
+async function retentionPolicy(env) {
+  const row = await env.DB.prepare("SELECT value FROM state WHERE key='traffic_retention'").first();
+  const days = parseInt(row?.value || "0", 10);
+  return PERIODS.includes(days) ? days : 0;
+}
+
+export async function recordTraffic(request, env, routeInfo, status, elapsedMs, download) {
+  if (!env.DB || !routeInfo) return;
+  await ensureDb(env);
+  const now = Math.floor(Date.now() / 1000);
+  const hour = Math.floor(now / 3600);
+  const day = Math.floor((hour + 8) / 24);
+  if (prunedDay !== day) {
+    // 每天首个请求清理: 默认保留最近 30 个自然日, 自动清理保留期更长时从其
+    const keep = Math.max(30, await retentionPolicy(env));
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM traffic WHERE hour < ?").bind(windowStartHour(now, keep)),
+      env.DB.prepare("DELETE FROM sessions WHERE expires <= ?").bind(now),
+      env.DB.prepare("DELETE FROM attempts WHERE at <= ?").bind(now - 900),
+      env.DB.prepare("DELETE FROM login_nonces WHERE expires <= ?").bind(now),
+    ]);
+    prunedDay = day;
+  }
+  let { route, page } = routeInfo;
+  if (route === "/valid" && download) {
+    route = "/valid · JSON";
+    page = false;
+  }
+  const ip = clientIp(request);
+  const [region, isp] = regionOf(request, ip);
+  await env.DB.prepare(
+    `INSERT INTO traffic VALUES(?,?,?,?,?,?,?,1,?)
+     ON CONFLICT DO UPDATE SET hits=hits+1, elapsed=elapsed+excluded.elapsed`,
+  ).bind(hour, route, page ? 1 : 0, status, await visitorId(env, ip), region, isp, elapsedMs).run();
+}
+
+export async function autoCleanTraffic(env) {
+  if (!env.DB) return;
+  await ensureDb(env);
+  const days = await retentionPolicy(env);
+  if (!days) return;
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare("DELETE FROM traffic WHERE hour < ?")
+    .bind(windowStartHour(now, days)).run();
+}
+
+async function trafficReport(env, days, now) {
+  const first = windowStartHour(now, days);
+  const last = Math.floor(now / 3600);
+  const step = days === 1 ? 1 : 24;
+  const metrics = `COALESCE(sum(hits),0) AS total,
+    COALESCE(sum(page*hits),0) AS views,
+    COALESCE(sum((1-page)*hits),0) AS calls,
+    count(DISTINCT visitor) AS visitors,
+    COALESCE(sum((status>=400)*hits),0) AS errors,
+    CASE WHEN sum(hits) THEN sum(elapsed)/sum(hits) END AS latency`;
+  const query = (fields, group = "") => env.DB.prepare(
+    `SELECT ${fields} FROM traffic WHERE hour BETWEEN ? AND ? ${group}`,
+  ).bind(first, last).all().then((r) => r.results);
+  const [totalRows, routes, regions, statuses, buckets] = await Promise.all([
+    query(metrics),
+    query(`route, page, ${metrics}`, "GROUP BY page, route ORDER BY page DESC, total DESC, route"),
+    query(`region, isp, ${metrics}`, "GROUP BY region, isp ORDER BY total DESC, region, isp LIMIT 15"),
+    query("status, sum(hits) AS hits", "GROUP BY status ORDER BY status"),
+    query(`(hour-${first})/${step} AS slot, sum(page*hits) AS views, sum((1-page)*hits) AS calls`,
+      "GROUP BY slot"),
+  ]);
+  const values = new Map(buckets.map((b) => [b.slot, [b.views || 0, b.calls || 0]]));
+  const trend = [];
+  const count = days === 1 ? 24 : days;
+  for (let i = 0; i < count; i++) {
+    const slotUnix = (first + i * step) * 3600;
+    const label = days === 1 ? beijingParts(slotUnix).hourLabel : beijingParts(slotUnix).md;
+    const [views, calls] = values.get(i) || [0, 0];
+    trend.push([label, views, calls]);
+  }
+  const peakRaw = Math.max(0, ...trend.map(([, v, c]) => v + c));
+  return {
+    days,
+    stamp: beijingStamp(now),
+    total: totalRows[0],
+    routes,
+    regions,
+    statuses,
+    trend,
+    peak: Math.max(4, Math.ceil(peakRaw / 4) * 4),
+  };
+}
+
+/* ---------------- 页面渲染 (admin.html / admin_storage.html) ---------------- */
+function adminShell(title, login, body) {
+  return `<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>${title} · CC广播星历服务</title>
+  <link rel="stylesheet" href="/static/admin.css?v=20261228">
+  <script src="/static/theme.js?v=202612180045" defer></script>
+</head>
+<body>
+  <header>
+    <a href="/" class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10"/><ellipse cx="16" cy="16" rx="15" ry="5" transform="rotate(-38 16 16)"/><circle cx="27" cy="7" r="2" fill="currentColor"/></svg>
+      CC广播星历服务
+    </a>
+    <nav aria-label="后台操作">
+      <a href="/">返回总览</a>
+      <button type="button" data-theme-toggle aria-label="切换深浅色" title="切换深浅色">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
+      </button>
+      ${login ? "" : '<form method="post" action="/admin/logout"><button>退出登录</button></form>'}
+    </nav>
+  </header>
+${body}
+</body>
+</html>
+`;
+}
+
+async function loginPage(env, error = "", status = 200) {
+  const secret = await ensureDb(env);
+  const nonce = randomHex(16);
+  const issued = Math.floor(Date.now() / 1000);
+  const signature = await hmacHex(
+    hexToBytes(secret), `login-nonce|${nonce}|${issued}`,
+  );
+  const body = `  <main class="entrance">
+    <section class="glass login">
+      <svg class="planet" viewBox="0 0 432 145" aria-hidden="true">
+        <defs>
+          <radialGradient id="sphere" cx=".25" cy=".12" r=".84"><stop stop-color="#e7f7ff"/><stop offset=".58" stop-color="#71add8"/><stop offset="1" stop-color="#183d63"/></radialGradient>
+          <clipPath id="edge"><circle r="86"/></clipPath>
+        </defs>
+        <g transform="translate(228 117) rotate(-17)">
+          <ellipse rx="179" ry="46" stroke-dasharray="2 5"/><circle r="86" fill="url(#sphere)"/>
+          <g clip-path="url(#edge)" stroke="#205380" opacity=".45">
+            <ellipse rx="34" ry="86"/><ellipse rx="66" ry="86"/><path d="M0 -86V86M-86 0Q0 42 86 0M-81-32Q0 8 81-32M-65-57Q0-25 65-57"/>
+          </g>
+          <path d="M-179 0a179 46 0 0 0 358 0"/><circle cx="132" cy="31" r="5" fill="#f6fbff"/>
+        </g>
+      </svg>
+      <div class="login-body">
+        <h1>后台管理</h1><p>登录后查看访问分析、服务器存储与星历原始文件。</p>
+        <form method="post" action="/admin/login" id="admin-login"
+              data-salt="${SALT_HEX}" data-iterations="${PBKDF2_ITERATIONS}">
+          <input type="hidden" name="nonce" value="${nonce}">
+          <input type="hidden" name="issued" value="${issued}">
+          <input type="hidden" name="signature" value="${signature}">
+          <input type="hidden" name="proof" value="">
+          <label>用户名<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+          <label>密码<input type="password" name="password" autocomplete="current-password" required></label>
+          ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ""}
+          <button class="primary">登录</button>
+        </form>
+      </div>
+    </section>
+  </main>
+  <script src="/static/admin-login.js?v=20261228" defer></script>`;
+  return htmlResponse(adminShell("管理员登录", true, body), status);
+}
+
+function dashboardPage(report) {
+  const { days, stamp, total, routes, regions, statuses, trend, peak } = report;
+  const metrics = [
+    ["views", "页面浏览量"], ["calls", "接口调用量"],
+    ["visitors", "独立 IP"], ["errors", "异常请求"],
+  ].map(([key, label]) =>
+    `<div><h2>${label}</h2><strong id="${key}">${fmtInt(total[key])}</strong></div>`,
+  ).join("\n      ");
+  const ticks = [0, 1, 2, 3, 4].map((tick) =>
+    `<path d="M78 ${16 + tick * 40}H754"/>\n            <text x="69" y="${20 + tick * 40}">${Math.floor(peak * (4 - tick) / 4)}</text>`,
+  ).join("\n            ");
+  const span = 660 / trend.length;
+  const bars = trend.map(([label, views, calls], i) => {
+    const w = Math.min(span * 0.62, 42);
+    const showLabel = days === 7 || i % 3 === 0;
+    return `<g transform="translate(${78 + (i + 0.5) * span} 176)">
+              <title>${label}　页面 ${views}　接口 ${calls}</title>
+              <rect class="hover" x="${-span / 2}" y="-160" width="${span}" height="160" rx="5"/>
+              <rect x="${-w / 2}" y="${-160 * (views + calls) / peak}" width="${w}" height="${160 * (views + calls) / peak}" rx="3"/>
+              <rect class="views" x="${-w / 2}" y="${-160 * views / peak}" width="${w}" height="${160 * views / peak}" rx="3"/>
+              ${showLabel ? `<text class="${i % 2 ? "minor" : "major"}" x="0" y="28">${label}</text>` : ""}
+            </g>`;
+  }).join("\n            ");
+  const periodLinks = [[1, "今天"], [7, "近 7 天"], [30, "近 30 天"]].map(([value, label]) =>
+    `<a href="/admin?days=${value}"${value === days ? ' aria-current="page"' : ""}>${label}</a>`,
+  ).join("\n          ");
+  const statusRows = statuses.length
+    ? statuses.map((item) =>
+      `<div class="row"><span class="${item.status >= 400 ? "bad" : "good"}">HTTP ${item.status}</span><b>${fmtInt(item.hits)} 次</b></div>`,
+    ).join("\n        ")
+    : "<p>暂无请求</p>";
+  const routeRows = routes.length
+    ? routes.map((item) =>
+      `<tr><td>${escapeHtml(PAGES[item.route] || item.route)}</td><td>${item.total}</td><td>${item.visitors}</td><td>${item.errors}</td><td>${(item.latency || 0).toFixed(1)} ms</td></tr>`,
+    ).join("\n          ")
+    : '<tr><td colspan="5">暂无记录</td></tr>';
+  const regionRows = regions.length
+    ? regions.map((item) =>
+      `<tr><td>${escapeHtml(item.region)}</td><td>${escapeHtml(item.isp)}</td><td>${item.visitors}</td><td>${item.views}</td><td>${item.calls}</td></tr>`,
+    ).join("\n          ")
+    : '<tr><td colspan="5">暂无记录</td></tr>';
+  const body = `  <main class="dashboard">
+    <div class="heading">
+      <div><h1>访问分析</h1><p>北京时间 · ${stamp} 更新</p></div>
+      <div class="tools">
+        <a class="refresh" href="/admin/storage">存储管理</a>
+        <nav class="period" aria-label="统计周期">
+          ${periodLinks}
+        </nav>
+        <a class="refresh" href="/admin?days=${days}">刷新</a>
+      </div>
+    </div>
+    <section class="glass metrics" aria-label="关键指标">
+      ${metrics}
+    </section>
+    <div class="overview">
+      <section class="glass trend">
+        <div class="heading"><h2>访问趋势</h2><div class="legend"><span>页面浏览</span><span>接口调用</span></div></div>
+        <div class="scroll" tabindex="0" role="region" aria-label="访问趋势明细">
+          <svg class="chart" viewBox="0 0 760 218" role="img" aria-label="${days === 1 ? "按小时" : "按天"}统计访问趋势">
+            ${ticks}
+            ${bars}
+          </svg>
+        </div>
+        ${total.total ? "" : "<p>还没有访问记录，统计从服务启用后开始。</p>"}
+      </section>
+      <section class="glass quality">
+        <h2>请求状态</h2>
+        <div class="row"><span>平均响应时间</span><b>${total.total ? `${(total.latency || 0).toFixed(1)} ms` : "—"}</b></div>
+        ${statusRows}
+      </section>
+    </div>
+    <section class="glass">
+      <h2>页面与接口明细</h2>
+      <div class="scroll" tabindex="0" role="region" aria-label="页面与接口明细">
+        <table><thead><tr><th>页面 / 接口</th><th>请求次数</th><th>独立 IP</th><th>异常请求</th><th>平均耗时</th></tr></thead>
+          <tbody>${routeRows}</tbody>
+        </table>
+      </div>
+    </section>
+    <section class="glass">
+      <div class="heading"><h2>网络归属地</h2><p>按请求量排列 · 前 15 组</p></div>
+      <div class="scroll" tabindex="0" role="region" aria-label="网络来源明细">
+        <table><thead><tr><th>网络出口地区</th><th>运营商 / 网络</th><th>独立 IP</th><th>页面浏览</th><th>接口调用</th></tr></thead>
+          <tbody>${regionRows}</tbody>
+        </table>
+      </div>
+      <p>归属地由 Cloudflare 网络信息估算，不代表实际位置。独立 IP 按所选时段去重，不等于人数。</p>
+    </section>
+    <footer>含页面自动调用和下载，不计后台、静态资源及健康检查。异常请求指 HTTP 4xx / 5xx。按北京时间保留最近 30 个自然日。</footer>
+  </main>`;
+  return htmlResponse(adminShell("访问分析", false, body));
+}
+
+function htmlResponse(html, status = 200, extraHeaders = {}) {
+  return new Response(html, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8", ...extraHeaders },
+  });
+}
+
+function textResponse(text, status = 200) {
+  return new Response(text, {
+    status,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  });
+}
+
+function redirect(location, extraHeaders = {}) {
+  return new Response(null, { status: 303, headers: { location, ...extraHeaders } });
+}
+
+/* ---------------- 存储管理 (KV 对象) ---------------- */
+async function listKvObjects(env) {
+  const keys = [];
+  let cursor;
+  do {
+    const page = await env.EPH_KV.list({ limit: 1000, ...(cursor ? { cursor } : {}) });
+    keys.push(...page.keys.map((k) => k.name));
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  keys.sort((a, b) => {
+    const rank = (k) => (CRITICAL_KEYS.has(k) ? 0 : 1);
+    return rank(a) - rank(b) || (a < b ? -1 : 1);
+  });
+  const objects = [];
+  for (const name of keys) {
+    const value = await env.EPH_KV.get(name);
+    objects.push({
+      name,
+      size: value == null ? 0 : encoder.encode(value).length,
+      critical: CRITICAL_KEYS.has(name),
+      label: KEY_LABELS[name] || "KV 对象",
+    });
+  }
+  return objects;
+}
+
+async function snapshotStamp(env) {
+  try {
+    const health = JSON.parse((await env.EPH_KV.get("health")) || "null");
+    if (health?.generated_at_unix) return beijingParts(health.generated_at_unix).date
+      + " " + beijingParts(health.generated_at_unix).hm;
+  } catch { /* 健康快照缺失时显示占位 */ }
+  return "—";
+}
+
+async function cleanupCandidates(env, days, now) {
+  const cutoff = windowStartHour(now, days);
+  const row = await env.DB.prepare(
+    `SELECT count(*) AS rows, COALESCE(sum(hits),0) AS hits,
+            COALESCE(max(hour),0) AS max_hour,
+            COALESCE(sum(length(route)+length(region)+length(isp)+length(visitor)+32),0) AS size
+     FROM traffic WHERE hour < ?`,
+  ).bind(cutoff).first();
+  return { cutoff, rows: row.rows, hits: row.hits, maxHour: row.max_hour, size: row.size };
+}
+
+// 确认凭据绑定会话、操作与待处理快照, 10 分钟有效 (storage.proof 等价)
+async function proof(token, action, issued, descriptor) {
+  return hmacHex(encoder.encode(token), `cloudflare-kv+d1|${action}|${issued}|${descriptor}`);
+}
+
+async function validProof(signature, issued, expected, now) {
+  return now - issued >= 0 && now - issued <= 600
+    && timingSafeEqual(String(signature || ""), expected);
+}
+
+async function d1Size(env) {
+  try {
+    const pages = await env.DB.prepare("PRAGMA page_count").first();
+    const size = await env.DB.prepare("PRAGMA page_size").first();
+    const count = Object.values(pages || {})[0];
+    const pageSize = Object.values(size || {})[0];
+    if (count && pageSize) return count * pageSize;
+  } catch { /* D1 不支持时按行估算 */ }
+  const row = await env.DB.prepare(
+    "SELECT COALESCE(sum(length(route)+length(region)+length(isp)+length(visitor)+32),0) AS size FROM traffic",
+  ).first();
+  return row?.size || 0;
+}
+
+async function storagePage(env, days, token, message = "") {
+  if (!PERIODS.includes(days)) return textResponse("保留期无效。", 400);
+  const now = Math.floor(Date.now() / 1000);
+  const [objects, candidates, policy, stamp, trafficSize] = await Promise.all([
+    listKvObjects(env),
+    cleanupCandidates(env, days, now),
+    retentionPolicy(env),
+    snapshotStamp(env),
+    d1Size(env),
+  ]);
+  const issued = now;
+  const signature = await proof(
+    token, `clean:${days}`, issued,
+    `${candidates.rows}:${candidates.hits}:${candidates.maxHour}`,
+  );
+  const policySignature = await proof(token, `policy:${policy}`, issued, "");
+  const totalSize = objects.reduce((sum, o) => sum + o.size, 0);
+  const snapshotSize = objects.find((o) => o.name === "valid:all")?.size || 0;
+  const percent = Math.round(1000 * totalSize / KV_QUOTA_BYTES) / 10;
+  const periodLinks = PERIODS.map((n) =>
+    `<a href="/admin/storage?days=${n}"${n === days ? ' aria-current="page"' : ""}>留 ${n} 天</a>`,
+  ).join("");
+  const policyOptions = [0, ...PERIODS].map((n) =>
+    `<option value="${n}"${n === policy ? " selected" : ""}>${n ? `保留 ${n} 天` : "关闭"}</option>`,
+  ).join("");
+  const rows = [];
+  for (const object of objects) {
+    const deleteSignature = await proof(
+      token, `delete:${object.name}`, issued, String(object.size),
+    );
+    const encoded = encodeURIComponent(object.name);
+    rows.push(`        <tr>
+          <td class="filename">${escapeHtml(object.name)}<p>${escapeHtml(object.label)}</p></td>
+          <td title="${object.size} 字节">${fmtSize(object.size)}</td>
+          <td>${object.critical ? stamp : "—"}</td>
+          <td>${object.critical ? '<span class="bad">同步关键</span>' : "其他"}</td>
+          <td><a href="/admin/storage/files/${encoded}">查看</a><a href="/admin/storage/files/${encoded}?download=1">下载</a>
+            <form class="delete-form" action="/admin/storage/delete" method="post">
+              <input type="hidden" name="name" value="${escapeHtml(object.name)}">
+              <input type="hidden" name="days" value="${days}">
+              <input type="hidden" name="issued" value="${issued}">
+              <input type="hidden" name="signature" value="${deleteSignature}">
+              ${object.critical
+                ? `<input type="text" name="confirm_key" placeholder="输入键名确认删除" aria-label="输入键名确认删除同步关键对象" required>
+              <label><input type="checkbox" name="confirm" value="yes" required>已确认删除同步关键数据，删除后接口将无数据直至下次同步</label>`
+                : '<label><input type="checkbox" name="confirm" value="yes" required>已核对</label>'}
+              <button class="danger">删除</button>
+            </form></td>
+        </tr>`);
+  }
+  const body = `  <main class="dashboard storage">
+  <div class="heading">
+    <div><h1>存储管理</h1><p>北京时间 · ${beijingStamp(now)} 检测</p></div>
+    <div class="tools"><a href="/admin">访问分析</a><a class="refresh" href="/admin/storage?days=${days}">重新检测</a></div>
+  </div>
+  ${message ? `<section class="glass" role="status">${escapeHtml(message)}</section>` : ""}
+  <section class="glass disks">
+    <div class="heading">
+      <h2>Workers KV · 已用 ${percent}%</h2>
+      <strong class="${percent >= 90 ? "bad" : "good"}">${percent >= 90 ? "空间紧张 · " : ""}可用 ${fmtSize(Math.max(0, KV_QUOTA_BYTES - totalSize))}</strong>
+    </div>
+    <progress value="${percent}" max="100" aria-label="Workers KV 使用率"${percent >= 90 ? ' class="warning"' : ""}></progress>
+    <div class="heading"><p>已用 ${fmtSize(totalSize)} / 总容量 ${fmtSize(KV_QUOTA_BYTES)}</p><p>免费额度</p></div>
+  </section>
+  <section class="glass metrics" aria-label="服务文件占用">
+    ${[["星历快照", snapshotSize], ["访问统计库", trafficSize],
+       ["归属地库", 0], ["KV 对象总占用", totalSize]]
+      .map(([label, value]) =>
+        `<div><h2>${label}</h2><strong title="${value} 字节">${fmtSize(value)}</strong></div>`)
+      .join("\n    ")}
+  </section>
+  <section class="glass retention">
+    <div class="heading">
+      <div><h2>访问统计清理</h2><p>按北京时间自然日保留，含今天。始终保护 KV 快照对象，不清理星历数据。</p></div>
+      <nav class="period" aria-label="清理预览保留期">${periodLinks}</nav>
+    </div>
+    <div class="row">
+      <div><strong>可清理 ${fmtInt(candidates.hits)} 条访问记录 · ${fmtSize(candidates.size)}</strong><p>所选保留期之前的访问统计将永久删除。</p></div>
+      ${candidates.rows ? `<form action="/admin/storage/cleanup" method="post">
+        <input type="hidden" name="days" value="${days}">
+        <input type="hidden" name="issued" value="${issued}">
+        <input type="hidden" name="signature" value="${signature}">
+        <label><input type="checkbox" name="confirm" value="yes" required>已核对清单</label>
+        <button class="danger">确认清理 ${fmtInt(candidates.hits)} 条</button>
+      </form>` : ""}
+    </div>
+    <div class="row">
+      <div><strong>自动清理 · ${policy ? `保留 ${policy} 天` : "已关闭"}</strong><p>开启后，定时任务每 15 分钟自动删除过期访问统计。与上方手动预览相互独立。</p></div>
+      <form action="/admin/storage/policy" method="post">
+        <input type="hidden" name="issued" value="${issued}">
+        <input type="hidden" name="signature" value="${policySignature}">
+        <select name="days" aria-label="自动清理周期">${policyOptions}</select>
+        <button class="refresh">保存自动清理设置</button>
+      </form>
+    </div>
+  </section>
+  <section class="glass archives">
+    <div class="heading"><h2>KV 对象 · ${objects.length} 个</h2><p>在线查看快照内容，或下载完整 JSON</p></div>
+    ${objects.length ? `<table>
+      <thead><tr><th>键名</th><th>大小</th><th>更新于 · 北京时间</th><th>类型</th><th>操作</th></tr></thead>
+      <tbody>
+${rows.join("\n")}
+      </tbody>
+    </table>` : "<p>尚无 KV 对象，首次同步写入后会显示在这里。</p>"}
+  </section>
+</main>`;
+  return htmlResponse(adminShell("存储管理", false, body));
+}
+
+function previewPage(name, preview) {
+  const encoded = encodeURIComponent(name);
+  const body = `  <main class="dashboard storage">
+  <div class="heading">
+    <div><h1>KV 对象预览</h1><p>仅展示前 64 KiB，下载保留完整内容。</p></div>
+    <div class="tools"><a href="/admin/storage">返回存储管理</a><a class="refresh" href="/admin/storage/files/${encoded}?download=1">下载原件</a></div>
+  </div>
+  <section class="glass"><h2 class="filename">${escapeHtml(name)}</h2><pre tabindex="0">${escapeHtml(preview)}</pre></section>
+</main>`;
+  return htmlResponse(adminShell("存储管理", false, body));
+}
+
+/* ---------------- 鉴权与路由 ---------------- */
+function cookieValue(request, name) {
+  const header = request.headers.get("cookie") || "";
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return rest.join("=");
+  }
+  return null;
+}
+
+async function requireAdmin(request, env) {
+  const token = cookieValue(request, COOKIE);
+  if (token) {
+    await ensureDb(env);
+    const row = await env.DB.prepare(
+      "SELECT 1 AS ok FROM sessions WHERE digest=? AND expires>?",
+    ).bind(await sha256Hex(token), Math.floor(Date.now() / 1000)).first();
+    if (row) return token;
+  }
+  return null;
+}
+
+async function handleLogin(request, env) {
+  const form = await request.formData();
+  const username = String(form.get("username") || "");
+  const nonce = String(form.get("nonce") || "");
+  const issued = parseInt(form.get("issued") || "0", 10) || 0;
+  const signature = String(form.get("signature") || "");
+  const proofValue = String(form.get("proof") || "");
+  const now = Math.floor(Date.now() / 1000);
+  const secret = await ensureDb(env);
+  const visitor = await visitorId(env, clientIp(request));
+  // 先原子占用登录名额, 避免并发绕过限流 (原版口径: 15 分钟内
+  // 全局 30 次、单来源 5 次)
+  await env.DB.prepare("DELETE FROM attempts WHERE at <= ?").bind(now - 900).run();
+  const counts = await env.DB.prepare(
+    "SELECT count(*) AS total, COALESCE(sum(visitor=?),0) AS local FROM attempts",
+  ).bind(visitor).first();
+  if (counts.total >= 30 || counts.local >= 5) {
+    return loginPage(env, "尝试过于频繁，请 15 分钟后再试。", 429);
+  }
+  await env.DB.prepare("INSERT INTO attempts VALUES(?,?)").bind(visitor, now).run();
+  if (!proofValue) {
+    return loginPage(env, "请启用 JavaScript 后登录。", 400);
+  }
+  const expectedSignature = await hmacHex(
+    hexToBytes(secret), `login-nonce|${nonce}|${issued}`,
+  );
+  const nonceDigest = await sha256Hex(nonce);
+  let nonceFresh = false;
+  if (timingSafeEqual(signature, expectedSignature)
+      && now - issued >= 0 && now - issued <= 600) {
+    const inserted = await env.DB.prepare(
+      "INSERT OR IGNORE INTO login_nonces VALUES(?,?)",
+    ).bind(nonceDigest, issued + 600).run();
+    nonceFresh = (inserted.meta?.changes || 0) > 0;
+  }
+  const expectedProof = await hmacHex(
+    hexToBytes(PASSWORD_HASH_HEX), `login|${nonce}|${issued}`,
+  );
+  if (!nonceFresh || username !== ADMIN_USERNAME
+      || !timingSafeEqual(proofValue, expectedProof)) {
+    return loginPage(env, "用户名或密码错误。", 401);
+  }
+  const token = randomToken();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM attempts WHERE visitor=?").bind(visitor),
+    env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(now),
+    env.DB.prepare("DELETE FROM login_nonces WHERE expires<=?").bind(now),
+    env.DB.prepare("INSERT INTO sessions VALUES(?,?)")
+      .bind(await sha256Hex(token), now + SESSION_TTL),
+  ]);
+  const secure = new URL(request.url).protocol === "https:";
+  return redirect("/admin", {
+    "set-cookie": `${COOKIE}=${token}; Path=/admin; HttpOnly; SameSite=Strict; `
+      + `Max-Age=${SESSION_TTL}${secure ? "; Secure" : ""}`,
+  });
+}
+
+async function handleAdminInner(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const now = Math.floor(Date.now() / 1000);
+
+  if (path === "/admin/login" && request.method === "GET") {
+    return loginPage(env);
+  }
+  if (path === "/admin/login" && request.method === "POST") {
+    return handleLogin(request, env);
+  }
+  if (path === "/admin/logout" && request.method === "POST") {
+    const token = cookieValue(request, COOKIE);
+    if (token && env.DB) {
+      await ensureDb(env);
+      await env.DB.prepare("DELETE FROM sessions WHERE digest=?")
+        .bind(await sha256Hex(token)).run();
+    }
+    return redirect("/admin/login", {
+      "set-cookie": `${COOKIE}=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0`,
+    });
+  }
+
+  const token = await requireAdmin(request, env);
+  if (!token) return redirect("/admin/login");
+
+  if (path === "/admin" && request.method === "GET") {
+    const days = url.searchParams.get("days") || "1";
+    if (!["1", "7", "30"].includes(days)) {
+      return textResponse("请选择今天、近 7 天或近 30 天。", 400);
+    }
+    return dashboardPage(await trafficReport(env, parseInt(days, 10), now));
+  }
+
+  if (path === "/admin/storage" && request.method === "GET") {
+    const days = parseInt(url.searchParams.get("days") || "30", 10);
+    return storagePage(env, days, token);
+  }
+
+  const fileMatch = path.match(/^\/admin\/storage\/files\/(.+)$/);
+  if (fileMatch && request.method === "GET") {
+    let name;
+    try {
+      name = decodeURIComponent(fileMatch[1]);
+    } catch {
+      return textResponse("KV 对象不存在或已被删除。", 404);
+    }
+    const value = await env.EPH_KV.get(name);
+    if (value == null) return textResponse("KV 对象不存在或已被删除。", 404);
+    const bytes = encoder.encode(value);
+    const download = ["1", "true", "yes"].includes(
+      (url.searchParams.get("download") || "").toLowerCase(),
+    );
+    if (download) {
+      if (bytes.length > DOWNLOAD_LIMIT) {
+        return textResponse("对象超过 32 MiB，请通过 KV 接口读取。", 413);
+      }
+      const filename = name.replace(/[^A-Za-z0-9._-]/g, "_")
+        + (name.endsWith(".json") ? "" : ".json");
+      return new Response(value, {
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-disposition": `attachment; filename="${filename}"`,
+          "content-encoding": "identity",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
+    if (!bytes.length) return textResponse("KV 对象为空。", 422);
+    const preview = new TextDecoder("utf-8", { fatal: false })
+      .decode(bytes.slice(0, PREVIEW_LIMIT));
+    return previewPage(name, preview);
+  }
+
+  if (path === "/admin/storage/cleanup" && request.method === "POST") {
+    const form = await request.formData();
+    const days = parseInt(form.get("days") || "0", 10) || 0;
+    const issued = parseInt(form.get("issued") || "0", 10) || 0;
+    if (!PERIODS.includes(days) || form.get("confirm") !== "yes") {
+      return textResponse("请选择有效保留期并勾选确认清理。", 400);
+    }
+    const candidates = await cleanupCandidates(env, days, now);
+    const expected = await proof(
+      token, `clean:${days}`, issued,
+      `${candidates.rows}:${candidates.hits}:${candidates.maxHour}`,
+    );
+    if (!candidates.rows
+        || !(await validProof(form.get("signature"), issued, expected, now))) {
+      return textResponse("清理预览已失效或数据已变化，请刷新核对后重试。", 409);
+    }
+    await env.DB.prepare("DELETE FROM traffic WHERE hour < ?")
+      .bind(candidates.cutoff).run();
+    return storagePage(
+      env, days, token,
+      `已清理 ${fmtInt(candidates.hits)} 条访问记录，共约 ${fmtInt(candidates.size)} 字节。`,
+    );
+  }
+
+  if (path === "/admin/storage/policy" && request.method === "POST") {
+    const form = await request.formData();
+    const days = parseInt(form.get("days") ?? "-1", 10);
+    const issued = parseInt(form.get("issued") || "0", 10) || 0;
+    if (![0, ...PERIODS].includes(days)) return textResponse("保留期无效。", 400);
+    const current = await retentionPolicy(env);
+    const expected = await proof(token, `policy:${current}`, issued, "");
+    if (!(await validProof(form.get("signature"), issued, expected, now))) {
+      return textResponse("设置已变化或表单已过期，请刷新后重试。", 409);
+    }
+    await env.DB.prepare(
+      "INSERT INTO state VALUES('traffic_retention', ?) "
+      + "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    ).bind(String(days)).run();
+    return redirect(`/admin/storage?days=${days || 30}`);
+  }
+
+  if (path === "/admin/storage/delete" && request.method === "POST") {
+    const form = await request.formData();
+    const name = String(form.get("name") || "");
+    const days = parseInt(form.get("days") || "30", 10) || 30;
+    const issued = parseInt(form.get("issued") || "0", 10) || 0;
+    if (!name || form.get("confirm") !== "yes") {
+      return textResponse("请勾选确认删除。", 400);
+    }
+    if (CRITICAL_KEYS.has(name) && form.get("confirm_key") !== name) {
+      return textResponse("同步关键对象需输入完整键名确认删除。", 400);
+    }
+    const value = await env.EPH_KV.get(name);
+    if (value == null) {
+      return textResponse("删除预览已失效或对象已变化，请刷新核对后重试。", 409);
+    }
+    const size = encoder.encode(value).length;
+    const expected = await proof(token, `delete:${name}`, issued, String(size));
+    if (!(await validProof(form.get("signature"), issued, expected, now))) {
+      return textResponse("删除预览已失效或对象已变化，请刷新核对后重试。", 409);
+    }
+    await env.EPH_KV.delete(name);
+    return storagePage(
+      env, PERIODS.includes(days) ? days : 30, token,
+      `已删除 KV 对象 ${name}，共 ${fmtInt(size)} 字节。`,
+    );
+  }
+
+  return textResponse("not found", 404);
+}
+
+// AdminGuard 等价: HTTPS 要求、跨站表单拒绝、表单形状校验、安全响应头
+export async function handleAdmin(request, env) {
+  const url = new URL(request.url);
+  const local = ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
+  let response;
+  if (url.protocol !== "https:" && !local) {
+    response = textResponse("请通过 HTTPS 或在服务本机访问管理后台。", 403);
+  } else if (request.method === "POST" && (
+    request.headers.get("sec-fetch-site") === "cross-site"
+    || (request.headers.get("origin")
+      && request.headers.get("origin") !== url.origin)
+  )) {
+    response = textResponse("不允许跨站操作", 403);
+  } else if (request.method === "POST" && [
+    "/admin/login", "/admin/storage/cleanup",
+    "/admin/storage/policy", "/admin/storage/delete",
+  ].includes(url.pathname)) {
+    const contentType = (request.headers.get("content-type") || "").split(";")[0];
+    const size = request.headers.get("content-length") || "";
+    if (contentType !== "application/x-www-form-urlencoded") {
+      response = textResponse("请使用后台表单", 415);
+    } else if (!/^\d+$/.test(size) || size.length > 4 || parseInt(size, 10) > 4096) {
+      response = textResponse("表单大小无效", 413);
+    }
+  }
+  if (!response) {
+    try {
+      response = await handleAdminInner(request, env);
+    } catch {
+      response = textResponse("数据库暂不可用，请稍后重试。", 503);
+    }
+  }
+  const headers = new Headers(response.headers);
+  headers.delete("access-control-allow-origin");
+  headers.set("cache-control", "no-store");
+  headers.set(
+    "content-security-policy",
+    "default-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  );
+  headers.set("referrer-policy", "same-origin");
+  return new Response(response.body, { status: response.status, headers });
+}

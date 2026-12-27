@@ -4,6 +4,11 @@
 // 计算型 API (orbit/positions、skyplot、tracks 等) 在浏览器端由
 // public/static/cf-shim.js 计算 (Workers 免费档 CPU 10 ms/请求不够)。
 // 本 Worker 只做: 页面路由转发 assets、KV 薄 API、export/RINEX/B4 文本格式化。
+// 后台管理 (访问统计/存储管理) 见 worker/admin.js, 统计存 D1、对象存 KV。
+
+import {
+  autoCleanTraffic, handleAdmin, recordTraffic, trafficRoute,
+} from "./admin.js";
 
 const SYSTEM_ALIAS = {
   all: "all",
@@ -409,20 +414,36 @@ export default {
       ctx.waitUntil(monthlyKeepalive(env));
     } else {
       ctx.waitUntil(triggerSyncIfStale(env));
+      // 后台自动清理开启时, 随 15 分钟定时任务删除过期访问统计
+      ctx.waitUntil(autoCleanTraffic(env).catch(() => {}));
     }
   },
 
   async fetch(request, env, ctx) {
+    const started = performance.now();
     const url = new URL(request.url);
     const cacheable = request.method === "GET" && CACHEABLE.test(url.pathname)
       && typeof caches !== "undefined";
+    let response = null;
     if (cacheable) {
-      const hit = await caches.default.match(request);
-      if (hit) return hit;
+      response = await caches.default.match(request);
     }
-    const response = await handleRequest(request, env);
-    if (cacheable && response.status === 200 && ctx?.waitUntil) {
-      ctx.waitUntil(caches.default.put(request, response.clone()));
+    if (!response) {
+      response = await handleRequest(request, env);
+      if (cacheable && response.status === 200 && ctx?.waitUntil) {
+        ctx.waitUntil(caches.default.put(request, response.clone()));
+      }
+    }
+    // 访问统计: 页面与接口请求异步写入 D1, 失败不影响响应
+    // (后台、静态资源、健康检查不计, 与原版口径一致)
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const routeInfo = trafficRoute(path, request.method);
+    if (routeInfo && ctx?.waitUntil) {
+      const download = response.headers.has("content-disposition");
+      ctx.waitUntil(recordTraffic(
+        request, env, routeInfo, response.status,
+        performance.now() - started, download,
+      ).catch(() => {}));
     }
     return response;
   },
@@ -434,7 +455,12 @@ async function handleRequest(request, env) {
     const nowUnix = Math.floor(Date.now() / 1000);
     const q = url.searchParams;
 
-    // 页面: 转发 assets 静态文件 (/valid?download=1 为 JSON 下载, 与原版一致)
+    // 后台管理: 访问分析与存储管理 (worker/admin.js)
+    if (path === "/admin" || path.startsWith("/admin/")) {
+      return handleAdmin(request, env);
+    }
+
+    // 页面: 转发 assets 静态文件 (/valid?download=1 为 JSON 下载)
     if (path in PAGE_FILES && !(path === "/valid" && truthy(q.get("download")))) {
       if (env.ASSETS) {
         const assetUrl = new URL(PAGE_FILES[path], url.origin);
