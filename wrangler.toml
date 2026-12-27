@@ -11,6 +11,13 @@ routes = [
 binding = "EPH_KV"
 id = "c00dd94e15464ce0bfe6e59386060ddb"
 
+# 后台管理访问统计库 (D1)。database_id 需在 Cloudflare 控制台
+# 创建 D1 数据库后填入真实 ID, 占位值部署会失败。
+[[d1_databases]]
+binding = "DB"
+database_name = "cc-ephemeris-admin"
+database_id = "ca86aad6-155f-4de0-8a47-972b53dea2c9"
+
 # 静态资源: public/ 托管页面与 /static/*; run_worker_first 确保
 # 页面路由与 API 先走 Worker。
 [assets]
@@ -26,6 +33,8 @@ run_worker_first = [
   "/valid",
   "/valid/*",
   "/api/*",
+  "/admin",
+  "/admin/*",
 ]
 
 # 定时任务: 同步触发兜底 (每 15 分钟检查快照年龄) 与每月保活提交

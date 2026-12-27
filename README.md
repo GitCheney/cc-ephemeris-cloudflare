@@ -6,12 +6,13 @@ CC广播星历服务提供 GPS、北斗（BDS）、Galileo、GLONASS、QZSS、Na
 
 ## 功能
 
-- **星历总览**：各系统有效星历数量、同步状态与卫星列表，支持按星历类型（Galileo INAV/FNAV）与轨道类型（北斗 GEO/IGSO/MEO、QZSS/NavIC GEO/IGSO）筛选。
+- **星历总览**：玻璃主题工作台界面，各系统以旗帜图标标识；展示有效星历数量、最近 24 小时接收量、同步状态与卫星列表，支持按星历类型（Galileo INAV/FNAV）与轨道类型（北斗 GEO/IGSO/MEO、QZSS/NavIC GEO/IGSO）筛选。
 - **有效星历**：每颗卫星最新一条有效星历的完整参数，含历元、健康状态与星历年龄。
 - **星空图**：按观测站位置计算卫星方位角与高度角。
 - **卫星地图**：卫星星下点位置与地面轨迹。
 - **三维地球**：卫星空间分布与轨道可视化。
 - **数据接口**：JSON 格式星历数据、RINEX 3.04 NAV 文件下载、B4-JSON 星历加注帧。
+- **后台管理**：固定账号登录的访问分析（按北京时间统计页面浏览、接口调用、独立 IP 与网络归属地）与存储管理（KV 对象占用、预览、下载与删除，访问统计清理与自动清理策略）。
 
 ## 数据说明
 
@@ -63,7 +64,10 @@ GitHub Actions 定时任务
 Cloudflare Workers KV（快照存储）
       │
       ▼
-Cloudflare Worker（接口分发） + Static Assets（Web 界面）
+Cloudflare Worker（接口分发、后台管理） + Static Assets（Web 界面）
+      │
+      ▼
+Cloudflare D1（访问统计、会话与登录限流）
       │
       ▼
 https://eph.bot-chat.eu.org/
@@ -72,6 +76,7 @@ https://eph.bot-chat.eu.org/
 - **数据同步**：GitHub Actions 每 15 分钟执行 `scripts/export_snapshot.py`，拉取 BKG 星历文件，调用星历解析模块生成快照，写入 Workers KV。同步失败或有效星历为零时不覆盖已有快照，接口继续返回上一份可用数据。
 - **快照存储**：KV 中保存 5 个键（`valid:all`、`health`、`meta`、`stats`、`systems`），分系统文档由 Worker 在内存中过滤生成。Galileo FNAV 副本内嵌于有效星历文档的 `secondary_items` 字段。
 - **接口分发**：Worker 读取 KV 快照返回接口数据，并按当前时刻重算星历年龄、剔除刚过期的卫星；快照年龄超过 3600 秒时健康检查返回 `degraded` 状态。
+- **访问统计**：Worker 对页面与接口请求按北京时间小时聚合计数并异步写入 D1，不保存原始 IP（仅保存带密钥的摘要标识）；健康检查、静态资源与后台请求不计入，保留最近 30 个自然日。
 - **轨道计算**：卫星位置、方位角/高度角与轨迹由浏览器端根据星历参数实时计算（开普勒星历算法与 GLONASS 数值积分），不占用服务端计算资源。
 
 ## 目录结构
@@ -79,6 +84,8 @@ https://eph.bot-chat.eu.org/
 ```text
 wrangler.toml               Worker、KV 与静态资源配置
 worker/index.js             接口分发与数据格式化
+worker/admin.js             后台管理（访问分析与存储管理）
+migrations/                 后台管理 D1 表结构
 public/                     Web 界面页面
 public/static/              界面脚本与样式
 scripts/export_snapshot.py  数据同步与快照导出
@@ -89,7 +96,7 @@ scripts/export_snapshot.py  数据同步与快照导出
 
 ### 前置条件
 
-- Cloudflare 账号，已创建 Workers KV namespace 并绑定自定义域名。
+- Cloudflare 账号，已创建 Workers KV namespace、D1 数据库并绑定自定义域名。
 - GitHub 仓库，已配置 Actions Secrets（见下表）。
 
 ### 配置项
@@ -101,7 +108,7 @@ scripts/export_snapshot.py  数据同步与快照导出
 | `CF_KV_NAMESPACE_ID` | Workers KV namespace ID |
 | `CF_API_TOKEN` | Cloudflare API Token（Workers KV Storage 与 Workers Scripts 编辑权限） |
 
-`wrangler.toml` 中的 KV namespace ID 与自定义域名按实际环境修改。
+`wrangler.toml` 中的 KV namespace ID、D1 database_id 与自定义域名按实际环境修改。后台管理表结构由 Worker 首次访问时自动创建，也可按 `migrations/0001_admin.sql` 手动初始化。
 
 ### 发布
 
