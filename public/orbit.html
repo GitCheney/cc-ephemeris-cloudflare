@@ -2,21 +2,47 @@
 <html lang="zh-CN" data-theme="auto">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CC广播星历服务 · 卫星态势</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>三维地球 · CC广播星历服务</title>
+<script src="/static/theme.js?v=202612180045"></script>
+<script src="/static/cf-shim.js?v=20261228cf3"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
-<script src="/static/theme.js?v=202612061315"></script>
-<script src="/static/cf-shim.js?v=20261226cf2"></script>
-<link rel="stylesheet" href="/static/style.css?v=202612180045">
-<link rel="stylesheet" href="/static/orbit.css?v=202612061315">
+<link rel="stylesheet" href="/static/style.css?v=20261227">
+<link rel="stylesheet" href="/static/orbit.css?v=20261227">
+<link rel="stylesheet" href="/static/optics.css?v=20261227">
 </head>
 <body class="orbit-page">
-<header class="page-head orbit-head">
-  <div class="page-head-text">
-    <h1>CC广播星历服务</h1>
-    <p class="page-sub">三维地球 / 二维地图 · 卫星位置由最新有效星历推算</p>
-  </div>
-  <div class="page-head-actions">
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="4" ry="10" transform="rotate(50 12 12)"/><circle cx="18" cy="6" r="1.7" fill="currentColor" stroke="none"/></svg></span><span class="brand-text">CC广播星历服务<small>GNSS EPHEMERIS</small></span></a>
+    <nav aria-label="主导航">
+      <div class="nav-group"><span class="nav-caption">星历服务</span>
+        <a class="nav-link" href="/"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>总览</a>
+        <a class="nav-link" href="/valid"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 9v11m4-7h5m-5 3h5"/></svg>有效星历</a>
+      </div>
+      <div class="nav-group"><span class="nav-caption">卫星观测</span>
+        <a class="nav-link" href="/skyplot"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></svg>星空图</a>
+        <a class="nav-link" href="/map"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></svg>卫星地图</a>
+        <a class="nav-link" href="/orbit" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18m-16-5h14m-14 10h14"/></svg>三维地球</a>
+      </div>
+    </nav>
+    <div class="sidebar-foot"><div class="station"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16M8 17l4-13 4 13M7 10a6 6 0 0 1 0-5m10 5a6 6 0 0 0 0-5m-5 12v4"/></svg><div><strong>IGS 网络</strong><small>广播星历数据源</small></div></div></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div class="crumb">工作台<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><strong>三维地球</strong></div>
+      <div class="top-tools">
+        <a class="btn-ghost admin-link" href="/admin">后台管理</a>
+        <button class="theme-toggle" type="button" aria-label="切换深浅色" data-theme-toggle><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z"/></svg></button>
+      </div>
+    </header>
+    <main class="content">
+      <header class="page-intro">
+        <div>
+          <p class="kicker">OBSERVATION / GLOBE</p>
+          <h1>三维地球</h1>
+          <p class="subcopy">按最新有效星历推算卫星位置。</p>
+        </div>
+
+  <div class="button-group">
     <div class="view-switch" role="group" aria-label="视图切换">
       <button type="button" class="view-btn is-active" id="view-globe" aria-pressed="true">三维地球</button>
       <button type="button" class="view-btn" id="view-map" aria-pressed="false">二维地图</button>
@@ -25,61 +51,105 @@
       <span class="status-dot" aria-hidden="true"></span>
       <span class="status-text">加载中…</span>
     </span>
-    <a class="btn-ghost" href="/valid">有效星历</a>
-    <a class="btn-ghost" href="/skyplot">星空图</a>
-    <a class="btn-ghost" href="/map">卫星地图</a>
-    <a class="btn-ghost" href="/">← 返回总览</a>
-    <button type="button" class="btn-ghost" data-theme-toggle aria-label="切换深浅色">深浅色</button>
   </div>
-</header>
 
-<main class="orbit-main">
-  <!-- 三维地球 -->
-  <section class="orbit-stage" id="globe-wrap" aria-label="三维地球">
-    <div id="globe"></div>
-    <div class="globe-ui">
-      <div class="globe-controls">
-        <button type="button" class="globe-btn is-on" id="btn-spin" aria-pressed="true">自转</button>
-        <button type="button" class="globe-btn" id="btn-reset">复位</button>
-        <button type="button" class="globe-btn" id="btn-full" title="全屏查看（Esc 退出）">全屏</button>
+      </header>
+
+  
+  <div class="orbit-main">
+    <section class="orbit-stage" id="orbit-stage" aria-label="卫星观测">
+      <div class="globe-toolbar">
+        <div class="globe-legend" id="globe-legend" role="group" aria-label="按星座筛选，再次点击显示全部">
+          
+          <button type="button" class="legend-item" data-system="GPS" aria-pressed="false" title="全球定位 · 美国" disabled>
+            <span class="legend-dot"></span><img src="/static/flags/us.svg" width="16" height="12" alt="美国">
+            GPS <span class="legend-n">—</span>
+          </button>
+          
+          <button type="button" class="legend-item" data-system="BDS" aria-pressed="false" title="北斗 · 中国" disabled>
+            <span class="legend-dot"></span><img src="/static/flags/cn.svg" width="16" height="12" alt="中国">
+            BDS <span class="legend-n">—</span>
+          </button>
+          
+          <button type="button" class="legend-item" data-system="GLO" aria-pressed="false" title="格洛纳斯 · 俄罗斯" disabled>
+            <span class="legend-dot"></span><img src="/static/flags/ru.svg" width="16" height="12" alt="俄罗斯">
+            GLO <span class="legend-n">—</span>
+          </button>
+          
+          <button type="button" class="legend-item" data-system="GAL" aria-pressed="false" title="伽利略 · 欧盟" disabled>
+            <span class="legend-dot"></span><img src="/static/flags/eu.svg" width="16" height="12" alt="欧盟">
+            GAL <span class="legend-n">—</span>
+          </button>
+          
+          <button type="button" class="legend-item" data-system="QZSS" aria-pressed="false" title="准天顶 · 日本" disabled>
+            <span class="legend-dot"></span><img src="/static/flags/jp.svg" width="16" height="12" alt="日本">
+            QZSS <span class="legend-n">—</span>
+          </button>
+          
+          <button type="button" class="legend-item" data-system="NAVIC" aria-pressed="false" title="印度区域 · 印度" disabled>
+            <span class="legend-dot"></span><img src="/static/flags/in.svg" width="16" height="12" alt="印度">
+            NAVIC <span class="legend-n">—</span>
+          </button>
+          
+        </div>
+        <div class="globe-controls">
+          <button type="button" class="globe-btn" id="btn-spin" aria-pressed="true" aria-label="自动旋转">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="4" ry="8"/><path d="M2 12h20"/></svg><span>自转</span>
+          </button>
+          <button type="button" class="globe-btn" id="btn-reset">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/></svg>复位
+          </button>
+          <button type="button" class="globe-btn" id="btn-full" title="全屏查看（Esc 退出）">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg><span>全屏</span>
+          </button>
+        </div>
       </div>
-      <div class="globe-legend" id="globe-legend"></div>
-      <p class="globe-stamp" id="globe-stamp">正在推算卫星位置…</p>
-      <div class="globe-tip" id="globe-tip" hidden></div>
-      <div class="globe-loading" id="globe-loading"><span></span>正在绘制地球…</div>
-    </div>
-    <p class="globe-fallback" id="globe-fallback" hidden></p>
-  </section>
-
-  <!-- 二维地图 -->
-  <section class="orbit-stage" id="map-wrap" aria-label="二维地图" hidden>
-    <canvas id="map-canvas"></canvas>
-    <div class="globe-ui">
-      <div class="globe-controls">
-        <button type="button" class="globe-btn" id="btn-full-map" title="全屏查看（Esc 退出）">全屏</button>
+      <div id="globe-wrap" aria-label="三维地球">
+        <div id="globe"></div>
+        <div class="globe-tip" id="globe-tip" hidden></div>
+        <div class="globe-loading" id="globe-loading"><span></span>正在绘制地球…</div>
       </div>
-      <p class="globe-stamp" id="map-stamp"></p>
-    </div>
-  </section>
+      <div id="map-wrap" hidden>
+        <canvas id="map-canvas" aria-label="二维地图"></canvas>
+        <p class="globe-fallback" id="globe-fallback" hidden></p>
+      </div>
+      <div class="globe-stamp" id="globe-stamp" role="status">
+        <span class="stamp-time"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg><span id="stamp-time">正在推算卫星位置…</span></span>
+        <span>在轨 <b id="stamp-total">—</b> 颗</span>
+        <span>超龄 <b id="stamp-stale">—</b> 颗</span>
+      </div>
+    </section>
 
-  <aside class="orbit-side">
-    <h2>卫星 <span id="orbit-count">—</span></h2>
-    <label class="side-filter">星座
-      <select id="sys-filter">
-        <option value="">全部</option>
-        <option>GPS</option><option>BDS</option><option>GAL</option>
-        <option>GLO</option><option>QZSS</option><option>NAVIC</option>
-      </select>
-    </label>
-    <ul id="orbit-list" class="orbit-list"></ul>
-    <p class="side-note">位置按最新一期广播星历外推到当前时刻；GLONASS 为历元位置/速度的数值外推，仅历元附近可信。点击任一颗查看历元历史与星历参数。</p>
-  </aside>
-</main>
+    <aside class="glass orbit-side">
+      <h2>卫星 <span id="orbit-count">—</span></h2>
+      <label class="field side-filter">星座
+        <select id="sys-filter" disabled>
+          <option value="">全部</option>
+          
+          <option>GPS</option>
+          
+          <option>BDS</option>
+          
+          <option>GLO</option>
+          
+          <option>GAL</option>
+          
+          <option>QZSS</option>
+          
+          <option>NAVIC</option>
+          
+        </select>
+      </label>
+      <ul id="orbit-list" class="orbit-list" aria-label="卫星位置"></ul>
+      <p class="side-note">点击卫星查看历元历史与星历参数。位置按最新一期广播星历外推，GLONASS 仅在历元附近可信。</p>
+    </aside>
+  </div>
 
-<!-- 点击卫星时把 sv 交给统一详情弹窗 (eph-detail.js 的委托监听) -->
+    </main>
+  </div>
 <span id="orbit-proxy" hidden></span>
-
-<!-- 卫星详情: 与首页同一个弹窗结构, 逻辑在 eph-detail.js -->
+<script src="/static/data/world-land.js"></script>
+<!-- 原生卫星详情弹窗，所有页面均由 eph-detail.js 填充实际历元和参数。 -->
 <dialog class="sv-dialog" id="sv-dialog" aria-labelledby="sv-dialog-title">
   <div class="sv-dialog-head">
     <div class="sv-dialog-heading">
@@ -103,6 +173,7 @@
       <div class="sv-section-head">
         <h3 class="sv-sub">星历参数</h3>
         <span class="sv-count" id="param-epoch"></span>
+        
       </div>
       <div class="param-groups" id="param-groups"></div>
     </section>
@@ -112,9 +183,7 @@
     </p>
   </div>
 </dialog>
-
-<script src="/static/data/world-land.js"></script>
-<script type="module" src="/static/orbit.js?v=202612061315"></script>
+<script type="module" src="/static/orbit.js?v=20261227"></script>
 <script type="module" src="/static/sat-detail.js?v=202612061315"></script>
 </body>
 </html>

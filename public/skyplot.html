@@ -2,31 +2,50 @@
 <html lang="zh-CN" data-theme="auto">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CC广播星历服务 · 星空图</title>
-<script src="/static/theme.js?v=202612061315"></script>
-<script src="/static/cf-shim.js?v=20261226cf2"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>星空图 · CC广播星历服务</title>
+<script src="/static/theme.js?v=202612180045"></script>
+<script src="/static/cf-shim.js?v=20261228cf3"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/style.css?v=202612180045">
-<!-- 改动 skyplot.css / skyplot.js 后一定要同步改下面的 v=, 否则浏览器会用旧缓存 -->
-<link rel="stylesheet" href="/static/skyplot.css?v=202612061315">
+<link rel="stylesheet" href="/static/style.css?v=20261227">
+<link rel="stylesheet" href="/static/skyplot.css?v=20261227">
+<link rel="stylesheet" href="/static/optics.css?v=20261227">
 </head>
-<body>
-<header class="page-head">
-  <div class="page-head-text">
-    <h1>CC广播星历服务 · 星空图</h1>
-    <p class="page-sub">按有效星历推算的方位角 Az / 高度角 El · 圆心天顶、外圈地平线 · 时间均为北京时间（UTC+8）</p>
-  </div>
-  <div class="page-head-actions">
-    <a class="btn-ghost" href="/valid">有效星历</a>
-    <a class="btn-ghost" href="/map">卫星地图</a>
-    <a class="btn-ghost" href="/orbit">三维地球</a>
-    <a class="btn-ghost" href="/">← 返回总览</a>
-    <button type="button" class="btn-ghost" data-theme-toggle aria-label="切换深浅色">深浅色</button>
-  </div>
-</header>
-<main>
-  <section class="card">
+<body class="skyplot-page">
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="4" ry="10" transform="rotate(50 12 12)"/><circle cx="18" cy="6" r="1.7" fill="currentColor" stroke="none"/></svg></span><span class="brand-text">CC广播星历服务<small>GNSS EPHEMERIS</small></span></a>
+    <nav aria-label="主导航">
+      <div class="nav-group"><span class="nav-caption">星历服务</span>
+        <a class="nav-link" href="/"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>总览</a>
+        <a class="nav-link" href="/valid"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 9v11m4-7h5m-5 3h5"/></svg>有效星历</a>
+      </div>
+      <div class="nav-group"><span class="nav-caption">卫星观测</span>
+        <a class="nav-link" href="/skyplot" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></svg>星空图</a>
+        <a class="nav-link" href="/map"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></svg>卫星地图</a>
+        <a class="nav-link" href="/orbit"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18m-16-5h14m-14 10h14"/></svg>三维地球</a>
+      </div>
+    </nav>
+    <div class="sidebar-foot"><div class="station"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16M8 17l4-13 4 13M7 10a6 6 0 0 1 0-5m10 5a6 6 0 0 0 0-5m-5 12v4"/></svg><div><strong>IGS 网络</strong><small>广播星历数据源</small></div></div></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div class="crumb">工作台<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><strong>星空图</strong></div>
+      <div class="top-tools">
+        <a class="btn-ghost admin-link" href="/admin">后台管理</a>
+        <button class="theme-toggle" type="button" aria-label="切换深浅色" data-theme-toggle><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z"/></svg></button>
+      </div>
+    </header>
+    <main class="content">
+      <header class="page-intro">
+        <div>
+          <p class="kicker">OBSERVATION / SKY VIEW</p>
+          <h1>星空图</h1>
+          <p class="subcopy">由有效星历推算方位角和仰角。圆心为天顶，外圈为地平线。</p>
+        </div>
+
+      </header>
+
+  <section class="glass card">
+    <div class="panel-head"><h2>观测参数</h2><span class="panel-note">北京时间 UTC+8</span></div>
     <form class="sky-form" id="sky-form">
       <label class="field"><span>纬度</span>
         <input type="number" id="f-lat" value="30.578369" step="0.000001" min="-90" max="90"></label>
@@ -63,13 +82,13 @@
     </section>
 
     <aside class="sky-side">
-      <section class="card">
+      <section class="glass card">
         <h2>选中卫星</h2>
         <p class="sky-hint" id="sky-hint">把鼠标移到图上，或点右侧列表里的卫星</p>
         <dl class="sky-facts" id="sky-facts"></dl>
         <button type="button" class="sky-detail-btn" id="sky-detail-btn" disabled>查看星历详情 →</button>
       </section>
-      <section class="card">
+      <section class="glass card">
         <div class="sky-list-head">
           <h2>可见卫星 <span class="count" id="sky-count">—</span></h2>
           <div class="sky-sort" id="sky-sort" role="group" aria-label="列表排序方式">
@@ -81,9 +100,10 @@
       </section>
     </aside>
   </div>
-</main>
 
-<!-- 卫星详情: 与首页同一个弹窗结构, 逻辑在 eph-detail.js -->
+    </main>
+  </div>
+<!-- 原生卫星详情弹窗，所有页面均由 eph-detail.js 填充实际历元和参数。 -->
 <dialog class="sv-dialog" id="sv-dialog" aria-labelledby="sv-dialog-title">
   <div class="sv-dialog-head">
     <div class="sv-dialog-heading">
@@ -107,6 +127,7 @@
       <div class="sv-section-head">
         <h3 class="sv-sub">星历参数</h3>
         <span class="sv-count" id="param-epoch"></span>
+        
       </div>
       <div class="param-groups" id="param-groups"></div>
     </section>
@@ -116,8 +137,7 @@
     </p>
   </div>
 </dialog>
-
+<script type="module" src="/static/skyplot.js?v=20261227"></script>
 <script type="module" src="/static/sat-detail.js?v=202612061315"></script>
-<script type="module" src="/static/skyplot.js?v=202612061315"></script>
 </body>
 </html>

@@ -2,59 +2,120 @@
 <html lang="zh-CN" data-theme="auto">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CC广播星历服务</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>总览 · CC广播星历服务</title>
 <script src="/static/theme.js?v=202612180045"></script>
-<script src="/static/cf-shim.js?v=20261226cf2"></script>
+<script src="/static/cf-shim.js?v=20261228cf3"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/style.css?v=202612180045">
-</head>
-<body>
-<header class="page-head">
-  <div class="page-head-text">
-    <h1>CC广播星历服务</h1>
-    <p class="page-sub">IGS网络每 18 分钟同步广播星历 · HTTP 提供查询与 RINEX 下载</p>
-  </div>
-  <div class="page-head-actions">
-    <span class="uptime" id="uptime" title="服务进程从启动到现在的时长">—</span>
-    <span class="uptime" id="next-sync" title="下一次定时同步（北京时间），按 18 分钟等间隔、对齐 00:00 UTC">下次同步 —</span>
-    <span class="status" id="sync-status" data-state="unknown">
-      <span class="status-dot" aria-hidden="true"></span>
-      <span class="status-text">同步状态未知</span>
-    </span>
-    <a class="btn-ghost" href="/valid">有效星历</a>
-    <a class="btn-ghost" href="/skyplot">星空图</a>
-    <a class="btn-ghost" href="/map">卫星地图</a>
-    <a class="btn-ghost" href="/orbit">三维地球</a>
-    <button type="button" class="btn-ghost" data-theme-toggle aria-label="切换深浅色">深浅色</button>
-  </div>
-</header>
-<main>
-  <!-- 统计卡片：总量、已收录卫星、有效星历、最新接收时间 -->
-  <section class="tiles" aria-label="总览">
-    <div class="tile"><span class="tile-label">星历记录总数</span><span class="tile-value" id="tile-total">—</span><span class="tile-note" id="tile-total-note">&nbsp;</span></div>
-    <div class="tile"><span class="tile-label">已收录卫星</span><span class="tile-value" id="tile-sv">—</span><span class="tile-note" id="tile-sv-note">颗</span></div>
-    <div class="tile"><span class="tile-label">有效星历</span><span class="tile-value" id="tile-valid">—</span><span class="tile-note" id="tile-valid-note">&nbsp;</span></div>
-    <div class="tile"><span class="tile-label">最新接收时间（北京时间 UTC+8）</span><span class="tile-value tile-value-sm" id="tile-latest">—</span><span class="tile-note" id="tile-source">数据源: IGS网络</span></div>
-  </section>
+<link rel="stylesheet" href="/static/style.css?v=20261227">
 
-  <section class="card chart-card">
-    <div class="card-head">
-      <div>
-        <h2>最近 24 小时接收量</h2>
-        <p class="card-note">按首次入库时间逐小时统计（北京时间 UTC+8），即每小时新收到的星历记录条数。</p>
+<link rel="stylesheet" href="/static/optics.css?v=20261227">
+</head>
+<body class="index-page">
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="4" ry="10" transform="rotate(50 12 12)"/><circle cx="18" cy="6" r="1.7" fill="currentColor" stroke="none"/></svg></span><span class="brand-text">CC广播星历服务<small>GNSS EPHEMERIS</small></span></a>
+    <nav aria-label="主导航">
+      <div class="nav-group"><span class="nav-caption">星历服务</span>
+        <a class="nav-link" href="/" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>总览</a>
+        <a class="nav-link" href="/valid"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 9v11m4-7h5m-5 3h5"/></svg>有效星历</a>
       </div>
-      <p class="chart-sum" id="hourly-sum">—</p>
-    </div>
-    <div class="chart-wrap">
-      <canvas id="hourly-chart" aria-label="最近24小时接收量图表"></canvas>
-      <div class="chart-tip" id="hourly-tip" hidden></div>
-    </div>
-    <div class="chart-x" id="hourly-x">北京时间（UTC+8）· 悬停柱子看该小时条数</div>
+      <div class="nav-group"><span class="nav-caption">卫星观测</span>
+        <a class="nav-link" href="/skyplot"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></svg>星空图</a>
+        <a class="nav-link" href="/map"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></svg>卫星地图</a>
+        <a class="nav-link" href="/orbit"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18m-16-5h14m-14 10h14"/></svg>三维地球</a>
+      </div>
+    </nav>
+    <div class="sidebar-foot"><div class="station"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16M8 17l4-13 4 13M7 10a6 6 0 0 1 0-5m10 5a6 6 0 0 0 0-5m-5 12v4"/></svg><div><strong>IGS 网络</strong><small>广播星历数据源</small></div></div></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div class="crumb">工作台<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><strong>总览</strong></div>
+      <div class="top-tools">
+        <a class="btn-ghost admin-link" href="/admin">后台管理</a>
+        <button class="theme-toggle" type="button" aria-label="切换深浅色" data-theme-toggle><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z"/></svg></button>
+      </div>
+    </header>
+    <main class="content">
+
+  <section class="glass hero">
+    <img class="hero-img" src="/static/orbital-glass.svg" alt="">
+    <div><p class="kicker">GNSS / EPHEMERIS</p><h1>星历总览</h1><p class="subcopy">查询广播星历，下载 RINEX 导航电文。</p><div class="hero-meta"><span><strong>15 分钟</strong> 同步间隔</span><span>北京时间 UTC+8</span></div></div>
+    
+    <ul class="hero-systems" aria-label="支持的六大卫星导航系统">
+      
+      <li data-system="GPS" title="全球定位 · 美国">
+        <img src="/static/flags/us.svg" width="36" height="27" alt="美国">
+        <div><strong>GPS</strong><span>全球定位</span></div>
+      </li>
+      
+      <li data-system="BDS" title="北斗 · 中国">
+        <img src="/static/flags/cn.svg" width="36" height="27" alt="中国">
+        <div><strong>BDS</strong><span>北斗</span></div>
+      </li>
+      
+      <li data-system="GLO" title="格洛纳斯 · 俄罗斯">
+        <img src="/static/flags/ru.svg" width="36" height="27" alt="俄罗斯">
+        <div><strong>GLO</strong><span>格洛纳斯</span></div>
+      </li>
+      
+      <li data-system="GAL" title="伽利略 · 欧盟">
+        <img src="/static/flags/eu.svg" width="36" height="27" alt="欧盟">
+        <div><strong>GAL</strong><span>伽利略</span></div>
+      </li>
+      
+      <li data-system="QZSS" title="准天顶 · 日本">
+        <img src="/static/flags/jp.svg" width="36" height="27" alt="日本">
+        <div><strong>QZSS</strong><span>准天顶</span></div>
+      </li>
+      
+      <li data-system="NAVIC" title="印度区域 · 印度">
+        <img src="/static/flags/in.svg" width="36" height="27" alt="印度">
+        <div><strong>NAVIC</strong><span>印度区域</span></div>
+      </li>
+      
+    </ul>
   </section>
+  <section class="stats" aria-label="星历统计">
+    <article class="glass metric"><div class="metric-label">星历记录总数<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 9v11m4-7h5m-5 3h5"/></svg></div><p id="tile-total" class="metric-figure">—</p><p id="tile-total-note" class="metric-note">—</p></article>
+    <article class="glass metric"><div class="metric-label">已收录卫星<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="4" ry="10" transform="rotate(50 12 12)"/><circle cx="18" cy="6" r="1.7" fill="currentColor" stroke="none"/></svg></div><p id="tile-sv" class="metric-figure">—</p><p id="tile-sv-note" class="metric-note">—</p></article>
+    <article class="glass metric metric-accent"><div class="metric-label">有效星历<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></div><p id="tile-valid" class="metric-figure">—</p><p id="tile-valid-note" class="metric-note">—</p></article>
+    <article class="glass metric"><div class="metric-label">最新接收时间<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><p id="tile-latest" class="metric-figure">—</p><p id="tile-date" class="metric-note">—</p></article>
+  </section>
+  <div class="overview-grid">
+    <section class="glass card chart-card">
+      <div class="card-head">
+        <div>
+          <h2>最近 24 小时接收量</h2>
+          <p class="card-note">按首次入库时间逐小时统计（北京时间 UTC+8），即每小时新收到的星历记录条数。</p>
+        </div>
+        <p class="chart-sum" id="hourly-sum">—</p>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="hourly-chart" aria-label="最近24小时接收量图表"></canvas>
+        <div class="chart-tip" id="hourly-tip" hidden></div>
+      </div>
+      <div class="chart-x" id="hourly-x">北京时间（UTC+8）· 悬停柱子看该小时条数</div>
+    </section>
+    <section class="glass panel">
+      <div class="panel-head">
+        <h2>同步状态</h2>
+        <span class="status" id="sync-status" data-state="unknown">
+          <span class="status-dot" aria-hidden="true"></span><span class="status-text">同步状态未知</span>
+        </span>
+      </div>
+      <div class="sync-clock">
+        <small>下次同步 · 北京时间</small>
+        <div class="panel-head"><strong id="next-sync">—</strong><span id="sync-rest"></span></div>
+      </div>
+      <dl class="sync-list">
+        <dt>数据源</dt><dd>IGS 网络</dd>
+        <dt>上次成功同步</dt><dd id="last-sync">—</dd>
+        <dt>服务已运行</dt><dd id="uptime">—</dd>
+      </dl>
+    </section>
+  </div>
 
   <!-- 已收录卫星：按星座分组，点任意一颗即筛选下方的星历记录 -->
-  <section class="card satellites" aria-label="已收录卫星">
+  <section class="glass card satellites" aria-label="已收录卫星">
     <div class="results-head">
       <h2>已收录卫星</h2>
       <span class="results-count" id="sat-note"></span>
@@ -67,7 +128,7 @@
   </section>
 
   <!-- 筛选 -->
-  <section class="card filters" aria-label="筛选">
+  <section class="glass card filters form-grid" aria-label="筛选">
     <label class="field">
       <span>星座</span>
       <select id="f-sys">
@@ -84,11 +145,11 @@
       <span>卫星</span>
       <select id="f-sv"><option value="">全部</option></select>
     </label>
-    <label class="field">
+    <label class="field time-field">
       <span>起始（北京时间）</span>
       <input type="datetime-local" id="f-from">
     </label>
-    <label class="field">
+    <label class="field time-field">
       <span>结束（北京时间）</span>
       <input type="datetime-local" id="f-to">
     </label>
@@ -108,7 +169,7 @@
   </section>
 
   <!-- 星历记录列表 -->
-  <section class="results" aria-label="星历记录">
+  <section class="glass results" aria-label="星历记录">
     <div class="results-head">
       <h2>星历记录</h2>
       <span class="results-count" id="results-count"></span>
@@ -144,7 +205,7 @@
     </div>
   </section>
 
-  <section class="card">
+  <section class="glass card">
     <h2>快速链接</h2>    <div class="links">
       <a href="/valid/all.json" target="_blank" rel="noopener">有效星历 JSON (/valid/all.json)</a>
       <a href="/valid/gps.json" target="_blank" rel="noopener">GPS 有效星历</a>
@@ -164,12 +225,13 @@
       <a href="/api/v1/b4_glo" target="_blank" rel="noopener">B4-JSON GLO (/b4_glo)</a>
       <a href="/api/v1/b4_gal" target="_blank" rel="noopener">B4-JSON GAL (/b4_gal)</a>
       <a href="/api/v1/stats" target="_blank" rel="noopener">统计 API</a>
-      <a href="/api/v1/health" target="_blank" rel="noopener">API 健康检查 (/api/v1/health)</a>
+      <a href="/api/v1/health" target="_blank" rel="noopener">健康检查 (/api/v1/health)</a>
     </div>
   </section>
-</main>
-<!-- 卫星详情。用原生 dialog: showModal() 自带 ESC 关闭、焦点陷阱与 ::backdrop,
-     内容超出时 dialog 自己滚动 -->
+
+    </main>
+  </div>
+<!-- 原生卫星详情弹窗，所有页面均由 eph-detail.js 填充实际历元和参数。 -->
 <dialog class="sv-dialog" id="sv-dialog" aria-labelledby="sv-dialog-title">
   <div class="sv-dialog-head">
     <div class="sv-dialog-heading">
@@ -203,7 +265,7 @@
     </p>
   </div>
 </dialog>
+<script type="module" src="/static/home.js?v=20261227"></script>
 
-<script type="module" src="/static/home.js?v=202612180045"></script>
 </body>
 </html>
