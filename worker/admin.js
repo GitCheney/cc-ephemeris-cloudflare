@@ -322,7 +322,7 @@ function adminShell(title, login, body) {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
   <title>${title} · CC广播星历服务</title>
-  <link rel="stylesheet" href="/static/admin.css?v=20261228">
+  <link rel="stylesheet" href="/static/admin.css?v=20261228b">
   <script src="/static/theme.js?v=202612180045" defer></script>
 </head>
 <body>
