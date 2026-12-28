@@ -178,6 +178,119 @@ function syncMeta(nowUnix) {
   };
 }
 
+/* ---------------- 星历历元历史 (D1) ----------------
+ * 同步脚本每轮把本轮全部有效星历 INSERT OR IGNORE 写入
+ * ephemeris_history (主键 sv+eph_type+epoch 防重复), 保留 30 天。
+ * 详情接口 /api/v1/ephemeris/{sv} 从 D1 读历史; D1 未绑定/无数据/
+ * 查询失败时回退为 KV 快照中的当前一条 (原行为)。
+ * 位置外推仍由浏览器端 cf-shim 计算后补入每条 item.position。
+ */
+const HISTORY_RETENTION_SECONDS = 30 * 86400;
+const HISTORY_MAX_LIMIT = 200;
+const historyReady = new WeakMap();
+
+async function ensureHistoryTable(env) {
+  if (!env.DB) return false;
+  if (!historyReady.has(env.DB)) {
+    historyReady.set(env.DB, (async () => {
+      await env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS ephemeris_history (
+           sv TEXT NOT NULL,
+           eph_type TEXT NOT NULL DEFAULT '',
+           epoch INTEGER NOT NULL,
+           received_at INTEGER NOT NULL,
+           doc TEXT NOT NULL,
+           PRIMARY KEY (sv, eph_type, epoch)
+         )`,
+      ).run();
+      return true;
+    })().catch((e) => { historyReady.delete(env.DB); throw e; }));
+  }
+  return historyReady.get(env.DB);
+}
+
+function stripValidFields(item) {
+  const { age_seconds, stale, ...rest } = item;
+  return rest;
+}
+
+// 详情取数口径与 ephemerisRows 一致: 指定 eph_type 只取该类型;
+// 未指定且未 include_secondary 时只取主记录 (排除 GAL FNAV)。
+function historyTypeFilter(q) {
+  const ephType = (q.get("eph_type") || "").toUpperCase() || null;
+  if (ephType) return { sql: " AND eph_type = ?", binds: [ephType], ephType };
+  if (!truthy(q.get("include_secondary"))) {
+    return { sql: " AND eph_type <> 'FNAV'", binds: [], ephType };
+  }
+  return { sql: "", binds: [], ephType };
+}
+
+async function ephemerisDetail(env, sv, q, nowUnix) {
+  const limit = Math.min(HISTORY_MAX_LIMIT,
+    Math.max(1, parseInt(q.get("limit") || "100", 10) || 100));
+  const offset = Math.max(0, parseInt(q.get("offset") || "0", 10) || 0);
+  const dir = (q.get("order") || "desc").toLowerCase() === "asc" ? 1 : -1;
+  const sortCol = q.get("sort") === "epoch" ? "epoch" : "received_at";
+  const typeFilter = historyTypeFilter(q);
+
+  // KV 快照当前一条: D1 尚无本轮数据时并入, 保证详情至少有最新一条
+  const refreshed = await loadValid(env, nowUnix);
+  const snapshotRows = refreshed
+    ? ephemerisRows(refreshed, q).filter((it) => it.sv === sv)
+    : [];
+
+  let historyItems = [];
+  let historyTotal = 0;
+  try {
+    if (await ensureHistoryTable(env)) {
+      const since = nowUnix - HISTORY_RETENTION_SECONDS;
+      const where = `sv = ? AND epoch >= ?${typeFilter.sql}`;
+      const binds = [sv, since, ...typeFilter.binds];
+      const countRow = await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM ephemeris_history WHERE ${where}`,
+      ).bind(...binds).first();
+      historyTotal = Number(countRow?.n) || 0;
+      // 多取 offset+快照并入条数, 合并排序后再统一分页
+      const fetchLimit = Math.min(400, limit + offset + snapshotRows.length);
+      const { results } = await env.DB.prepare(
+        `SELECT doc FROM ephemeris_history WHERE ${where}
+         ORDER BY ${sortCol} ${dir === 1 ? "ASC" : "DESC"}, epoch DESC
+         LIMIT ?`,
+      ).bind(...binds, fetchLimit).all();
+      historyItems = (results || [])
+        .map((r) => { try { return JSON.parse(r.doc); } catch { return null; } })
+        .filter(Boolean);
+    }
+  } catch {
+    historyItems = [];
+    historyTotal = 0;
+  }
+
+  const seen = new Set(historyItems.map(
+    (it) => `${it.eph_type || ""}|${it.epoch_utc}`,
+  ));
+  const extras = snapshotRows.filter(
+    (it) => !seen.has(`${it.eph_type || ""}|${it.epoch_utc}`),
+  );
+  const items = [...extras, ...historyItems]
+    .sort((a, b) => {
+      const ka = sortCol === "epoch" ? a.epoch_utc : a.last_seen_at;
+      const kb = sortCol === "epoch" ? b.epoch_utc : b.last_seen_at;
+      const d = ka < kb ? -1 : ka > kb ? 1 : (b.epoch_utc - a.epoch_utc);
+      return d * dir;
+    })
+    .slice(offset, offset + limit)
+    .map(stripValidFields);
+  if (!items.length && historyTotal === 0) return null;
+  const total = historyTotal + extras.length;
+  return {
+    total, limit, offset,
+    has_more: offset + items.length < total,
+    position_at: nowUnix,
+    items,
+  };
+}
+
 /* ---------------- B4-JSON 加注帧 (b4.py 移植) ---------------- */
 const B4_SYS_ITYPE = { GPS: 0, BDS: 1, GLO: 2, GAL: 3 };
 
@@ -533,6 +646,16 @@ async function handleRequest(request, env) {
     if (path === "/api/v1/systems") {
       const doc = await readDoc(env, "systems");
       if (!doc) return jsonResponse({ detail: "数据尚未生成" }, 503);
+      return jsonResponse(doc);
+    }
+
+    const detailMatch = path.match(/^\/api\/v1\/ephemeris\/([^/]+)$/);
+    if (detailMatch) {
+      // 卫星详情: D1 历元历史 (近 30 天, 上限 200 条), 无历史时
+      // 回退快照当前一条。页面内由 cf-shim 请求本接口并补位置外推。
+      const sv = decodeURIComponent(detailMatch[1]).toUpperCase();
+      const doc = await ephemerisDetail(env, sv, q, nowUnix);
+      if (!doc) return jsonResponse({ detail: `未找到卫星: ${sv}` }, 404);
       return jsonResponse(doc);
     }
 
