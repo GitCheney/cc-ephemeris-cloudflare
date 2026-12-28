@@ -212,7 +212,7 @@ h2 { font-size: 17px; line-height: 1.4; font-weight: 700; letter-spacing: -.02em
 .glass.card, .glass.results { margin-bottom: 0; }
 .results-head, .sat-group-title, .pager { flex-wrap: wrap; }
 .results-head h2 { font-size: 17px; }
-.tbl, .table-wrap { overflow-x: auto; overscroll-behavior: contain; }
+.tbl, .table-wrap { overflow-x: auto; overscroll-behavior-x: contain; }
 th, td { font-size: 13px; padding-block: 10px; border-color: var(--line); }
 th { background: var(--soft); }
 tbody tr:hover { background: var(--soft); }

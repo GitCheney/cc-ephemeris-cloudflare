@@ -72,7 +72,7 @@ input { width: 100%; min-height: 46px; font-size: 16px; color: var(--ink); backg
 .legend { color: var(--muted); font-size: 12px; }
 .legend span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 3px; background: var(--views); }
 .legend span+span::before { background: var(--calls); }
-.scroll { overflow-x: auto; overscroll-behavior: contain; margin: 14px 0 2px; }
+.scroll { overflow-x: auto; overscroll-behavior-x: contain; margin: 14px 0 2px; }
 .overview .scroll { container-type: inline-size; }
 .chart { display: block; width: 100%; }
 .chart path { stroke: var(--line); }

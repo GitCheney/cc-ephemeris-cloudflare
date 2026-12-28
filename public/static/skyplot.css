@@ -116,7 +116,7 @@ html { scrollbar-gutter: stable; }
   height: auto;
   margin: 0 auto;
   cursor: crosshair;
-  touch-action: none;
+  touch-action: pan-y;
 }
 .sky-stage[data-fullscreen="1"] {
   position: fixed;
@@ -310,7 +310,7 @@ html { scrollbar-gutter: stable; }
   flex: 1 1 auto;
   min-height: 96px;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
 }
 .sky-row {
   display: grid;

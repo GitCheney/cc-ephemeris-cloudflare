@@ -115,7 +115,7 @@ html { scrollbar-gutter: stable; }
   margin: 0 auto;
   border-radius: 8px;
   cursor: crosshair;
-  touch-action: none;
+  touch-action: pan-y;
 }
 
 /* 面板顶栏: 左图例、右按钮 */
@@ -224,7 +224,7 @@ html { scrollbar-gutter: stable; }
   flex: 1 1 auto;
   min-height: 96px;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
 }
 .map-row {
   display: grid;
