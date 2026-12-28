@@ -19,7 +19,13 @@
   EPH_CACHE_DIR        BKG 缓存目录（默认 out/cache）
   CF_ACCOUNT_ID        Cloudflare 账号 ID（--upload-kv 时必填）
   CF_KV_NAMESPACE_ID   KV namespace ID（--upload-kv 时必填）
-  CF_API_TOKEN         Cloudflare API Token（--upload-kv 时必填，只放 GitHub Secrets）
+  CF_API_TOKEN         Cloudflare API Token（--upload-kv 时必填，只放 GitHub Secrets；
+                       写历元历史还需 D1 Edit 权限）
+  CF_D1_DATABASE_ID    D1 数据库 ID（历元历史写入用，非密钥；缺失时跳过历史写入）
+
+历元历史：每轮把本轮全部有效星历（主记录 + GAL FNAV）通过 D1 HTTP API
+INSERT OR IGNORE 写入 ephemeris_history（主键 sv+eph_type+epoch 防重复），
+保留 30 天。历史写入失败只打印警告，不阻断 KV 快照上传与退出码。
 """
 from __future__ import annotations
 
@@ -143,6 +149,90 @@ def upload_kv(docs: dict[str, dict]) -> None:
     print(f"[kv] 已写入 {len(payload)} 个 key")
 
 
+HISTORY_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS ephemeris_history (
+  sv TEXT NOT NULL,
+  eph_type TEXT NOT NULL DEFAULT '',
+  epoch INTEGER NOT NULL,
+  received_at INTEGER NOT NULL,
+  doc TEXT NOT NULL,
+  PRIMARY KEY (sv, eph_type, epoch)
+)
+""".strip()
+
+HISTORY_RETENTION_SECONDS = 30 * 86400
+# D1 单语句参数上限约 999, 每行 5 个参数, 50 行一批留足余量
+HISTORY_CHUNK_ROWS = 50
+
+
+def history_rows(docs: dict[str, dict], received_at: int) -> list[tuple]:
+    """本轮全部有效星历 -> 历史行 (sv, eph_type, epoch, received_at, doc)。"""
+    valid_all = docs["valid:all"]
+    rows: dict[tuple, tuple] = {}
+    for item in [*valid_all["items"],
+                 *(valid_all.get("secondary_items") or [])]:
+        doc = {k: v for k, v in item.items()
+               if k not in ("age_seconds", "stale")}
+        key = (item["sv"], item.get("eph_type") or "",
+               int(item["epoch_utc"]))
+        rows[key] = (*key, received_at,
+                     json.dumps(doc, ensure_ascii=False,
+                                separators=(",", ":")))
+    return list(rows.values())
+
+
+def _d1_query(account: str, database: str, token: str,
+              sql: str, params: list, opener=urllib.request.urlopen) -> dict:
+    url = (f"https://api.cloudflare.com/client/v4/accounts/{account}"
+           f"/d1/database/{database}/query")
+    req = urllib.request.Request(
+        url,
+        data=json.dumps({"sql": sql, "params": params}).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with opener(req, timeout=60) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    if not body.get("success"):
+        raise RuntimeError(f"D1 查询失败: {body.get('errors')}")
+    return body
+
+
+def write_history_d1(docs: dict[str, dict], opener=urllib.request.urlopen) -> bool:
+    """写入历元历史并清理 30 天前记录。失败抛异常, 由调用方降级为警告。"""
+    account = os.environ.get("CF_ACCOUNT_ID", "").strip()
+    database = os.environ.get("CF_D1_DATABASE_ID", "").strip()
+    token = os.environ.get("CF_API_TOKEN", "").strip()
+    if not (account and database and token):
+        print("[history] 缺少 CF_ACCOUNT_ID/CF_D1_DATABASE_ID/CF_API_TOKEN,"
+              " 跳过历元历史写入", file=sys.stderr)
+        return False
+    now = int(time.time())
+    rows = history_rows(docs, now)
+    _d1_query(account, database, token, HISTORY_TABLE_SQL, [], opener)
+    for i in range(0, len(rows), HISTORY_CHUNK_ROWS):
+        chunk = rows[i:i + HISTORY_CHUNK_ROWS]
+        placeholders = ",".join("(?,?,?,?,?)" for _ in chunk)
+        params = [value for row in chunk for value in row]
+        _d1_query(
+            account, database, token,
+            "INSERT OR IGNORE INTO ephemeris_history"
+            " (sv, eph_type, epoch, received_at, doc)"
+            f" VALUES {placeholders}",
+            params, opener,
+        )
+    _d1_query(
+        account, database, token,
+        "DELETE FROM ephemeris_history WHERE epoch < ?",
+        [now - HISTORY_RETENTION_SECONDS], opener,
+    )
+    print(f"[history] 已写入历元历史 {len(rows)} 条 (重复历元自动忽略)")
+    return True
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--src", default=os.environ.get("EPH_SRC", "private-src/src"))
@@ -190,6 +280,12 @@ def main() -> int:
 
     if args.upload_kv:
         upload_kv(docs)
+        # 历元历史写入失败不阻断快照: 只警告, 退出码仍按快照结果
+        try:
+            write_history_d1(docs)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[history] 历元历史写入失败 (不影响快照): {exc}",
+                  file=sys.stderr)
     return 0
 
 
