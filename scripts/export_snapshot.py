@@ -161,8 +161,8 @@ CREATE TABLE IF NOT EXISTS ephemeris_history (
 """.strip()
 
 HISTORY_RETENTION_SECONDS = 30 * 86400
-# D1 单语句参数上限约 999, 每行 5 个参数, 50 行一批留足余量
-HISTORY_CHUNK_ROWS = 50
+# D1 单查询绑定参数上限 100, 每行 5 个参数, 15 行一批 (75 参数) 留余量
+HISTORY_CHUNK_ROWS = 15
 
 
 def history_rows(docs: dict[str, dict], received_at: int) -> list[tuple]:
