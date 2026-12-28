@@ -12,9 +12,11 @@
  * FNAV 最新一条内嵌在 secondary_items; ephemeris 列表/详情按原版
  * query_records 口径处理 include_secondary / eph_type / orbit 参数。
  *
- * 与原版的差异 (快照只有每星每类型最新一条有效星历, 无历史库):
+ * 与原版的差异:
  *   - positions 只含有效星 (原版含已过期星并标 stale=true);
- *   - ephemeris 列表/详情只有每星每类型最新一条 (原版为历史记录分页)。
+ *   - ephemeris 列表只有每星每类型最新一条 (原版为历史记录分页);
+ *   - ephemeris 详情的历元历史由 Worker 从 D1 返回 (近 30 天),
+ *     本脚本只为每条补位置外推; Worker 不可用时回退快照当前一条。
  */
 (function () {
   'use strict';
@@ -469,6 +471,28 @@
       || path === '/api/v1/ephemeris'
       || /^\/api\/v1\/ephemeris\/[^/]+$/.test(path);
     if (!handled) return nativeFetch(input, init);
+    // 详情: 历元历史在 Worker 的 D1 里, 直接请求 Worker 接口,
+    // 再在本地为每条历史补位置外推; 失败时回退快照当前一条。
+    if (/^\/api\/v1\/ephemeris\/[^/]+$/.test(path)) {
+      return nativeFetch(input, init).then(function (resp) {
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        return resp.json();
+      }).then(function (doc) {
+        var at = Date.now() / 1000;
+        (doc.items || []).forEach(function (item) {
+          item.position = positionAtNow(item, at);
+        });
+        doc.position_at = Math.floor(at);
+        return jsonResponse(doc);
+      }).catch(function () {
+        return loadItems().then(function (loaded) {
+          var sv = decodeURIComponent(path.split('/').pop());
+          var doc = buildEphemerisBySv(loaded.items, sv, url.searchParams, loaded.secondary);
+          if (!doc) return jsonResponse({ detail: '未找到卫星: ' + sv }, 404);
+          return jsonResponse(doc);
+        });
+      });
+    }
     return loadItems().then(function (loaded) {
       var items = loaded.items;
       var secondary = loaded.secondary;
