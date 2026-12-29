@@ -35,8 +35,9 @@ const ok = (cond, label) => { assert.ok(cond, label); console.log(`ok ${++n} - $
 const pages = [
   ["/", "总览"], ["/valid", "有效星历"], ["/skyplot", "星空图"],
   ["/map", "卫星地图"], ["/orbit", "三维地球"], ["/b4", "B4 协议"],
+  ["/api-docs", "API 接口"],
 ];
-const navHrefs = ["/", "/valid", "/skyplot", "/map", "/orbit", "/b4"];
+const navHrefs = ["/", "/valid", "/skyplot", "/map", "/orbit", "/b4", "/api-docs"];
 
 for (const [path, name] of pages) {
   const res = await get(path);
@@ -82,5 +83,24 @@ for (const d of ["Disallow: /admin\n", "Disallow: /admin/", "Disallow: /api/"])
   ok(robots.includes(d), `/robots.txt 含 ${d.trim()}`);
 ok(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").includes('"/robots.txt"'),
   "wrangler.toml run_worker_first 含 /robots.txt");
+
+// API 接口页: 文档内容、复制按钮、SEO 与 sitemap
+res = await get("/api-docs");
+const apiHtml = await res.text();
+ok(res.status === 200, "/api-docs 200");
+for (const ep of ["/api/v1/health", "/api/v1/stats", "/api/v1/systems", "/api/v1/sync/status",
+  "/valid/all.json", "/api/v1/ephemeris", "/api/v1/ephemeris/{sv}", "/api/v1/export.json",
+  "/api/v1/rinex/nav", "/api/v1/b4", "/api/v1/b4_all", "/api/v1/b4_bds",
+  "/api/v1/orbit/positions", "/api/v1/skyplot"])
+  ok(apiHtml.includes(ep), `API 页含接口 ${ep}`);
+ok(apiHtml.includes("仅本站页面可用") && apiHtml.includes("返回 404"), "API 页注明 shim 接口仅页面内可用");
+ok((apiHtml.match(/data-copy=/g) || []).length >= 10, "API 页路径可一键复制");
+ok(apiHtml.includes('aria-current="page"') && apiHtml.includes('href="/api-docs"'), "API 页导航高亮当前页");
+ok(apiHtml.includes('rel="canonical" href="https://eph.bot-chat.eu.org/api-docs"'), "API 页 canonical");
+ok(apiHtml.includes('property="og:title"') && apiHtml.includes('name="description"'), "API 页 description/OG");
+ok(readFileSync(pub("/sitemap.xml"), "utf8").includes("https://eph.bot-chat.eu.org/api-docs"),
+  "sitemap 含 /api-docs");
+ok(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").includes('"/api-docs"'),
+  "wrangler.toml run_worker_first 含 /api-docs");
 
 console.log(`\n${n} assertions passed`);
