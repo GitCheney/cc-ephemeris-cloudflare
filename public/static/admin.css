@@ -148,3 +148,14 @@ tr:hover td { background: var(--tint); }
 .archives .delete-form input[type="checkbox"] { width: 16px; min-height: 16px; margin: 0; accent-color: var(--accent); }
 .archives .delete-form input[type="text"] { width: 150px; min-height: 34px; font-size: 13px; padding: 5px 9px; }
 .archives .danger { border: 1px solid var(--bad); color: var(--bad); font-weight: 600; min-height: 34px; padding: 4px 12px; }
+
+/* 数据源原址页: URL 可点击/复制, 长地址自动换行 */
+.sources code { font: 12px/1.6 monospace; overflow-wrap: anywhere; }
+.source-url { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 0; border-bottom: 1px solid var(--line); }
+.source-url:last-child { border-bottom: 0; padding-bottom: 0; }
+.source-url span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.source-url a { flex: 1 1 320px; justify-content: flex-start; padding: 4px 8px;
+  color: var(--accent); font: 12.5px/1.6 monospace; overflow-wrap: anywhere; }
+.source-url .copy { min-height: 32px; padding: 4px 12px; border: 1px solid var(--line);
+  color: var(--accent); font-weight: 600; font-size: 13px; }
