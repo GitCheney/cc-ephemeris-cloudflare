@@ -33,6 +33,7 @@ run_worker_first = [
   "/valid",
   "/b4",
   "/b4-app",
+  "/robots.txt",
   "/valid/*",
   "/api/*",
   "/admin",
