@@ -16,7 +16,7 @@ CC广播星历服务提供 GPS、北斗（BDS）、Galileo、GLONASS、QZSS、Na
 
 ## 数据说明
 
-数据源为 BKG 发布的实时广播星历文件 `brdc_last.rnx.Z`。NavIC 星历由 BKG 多个来源并集补充：日文件 `BRDC00WRD_R` 与 `BRDC00WRD_S`（当天与昨天），以及 CIBG、KRGG 两站最近 3 个小时的 NavIC 小时文件；仅取其中 NavIC 记录，历元距今超过 48 小时或超前 1 小时以上的记录不入库。每 15 分钟同步一次。
+数据源为 BKG 发布的实时广播星历文件 `brdc_last.rnx.Z`。NavIC 星历由 BKG 多个来源并集补充：日文件 `BRDC00WRD_R` 与 `BRDC00WRD_S`（当天与昨天），以及 CIBG、KRGG 两站最近 3 个小时的 NavIC 小时文件；仅取其中 NavIC 记录，历元距今超过 48 小时或超前 1 小时以上的记录不入库。每 18 分钟同步一次（北京时间 00:00 起的 18 分钟网格）。
 
 有效星历判定规则：每颗卫星取最新一条星历，按星历年龄判定是否过期，不按健康标志位过滤。各系统过期阈值如下：
 
@@ -55,7 +55,7 @@ Galileo 星历同时收录 INAV 与 FNAV 两种类型。有效星历统计以 IN
 
 ```text
 BKG 广播星历文件
-      │  每 15 分钟
+      │  每 18 分钟
       ▼
 GitHub Actions 定时任务
   数据拉取 → 星历解析 → 有效性判定 → 生成 JSON 快照
@@ -73,7 +73,7 @@ Cloudflare D1（访问统计、会话与登录限流、星历历元历史）
 https://eph.bot-chat.eu.org/
 ```
 
-- **数据同步**：GitHub Actions 每 15 分钟执行 `scripts/export_snapshot.py`，拉取 BKG 星历文件，调用星历解析模块生成快照，写入 Workers KV。同步失败或有效星历为零时不覆盖已有快照，接口继续返回上一份可用数据。
+- **数据同步**：GitHub Actions 每 18 分钟执行 `scripts/export_snapshot.py`，拉取 BKG 星历文件，调用星历解析模块生成快照，写入 Workers KV。同步失败或有效星历为零时不覆盖已有快照，接口继续返回上一份可用数据。
 - **快照存储**：KV 中保存 5 个键（`valid:all`、`health`、`meta`、`stats`、`systems`），分系统文档由 Worker 在内存中过滤生成。Galileo FNAV 副本内嵌于有效星历文档的 `secondary_items` 字段。
 - **接口分发**：Worker 读取 KV 快照返回接口数据，并按当前时刻重算星历年龄、剔除刚过期的卫星；快照年龄超过 3600 秒时健康检查返回 `degraded` 状态。
 - **历元历史**：每轮同步将本轮全部有效星历写入 D1 的 `ephemeris_history` 表（主键为卫星、星历类型与历元，重复历元自动忽略），保留 30 天；写入失败不影响快照发布。
@@ -117,7 +117,7 @@ scripts/export_snapshot.py  数据同步与快照导出
 
 ## 运行说明
 
-- 数据更新周期为 15 分钟，健康检查接口的 `snapshot_age_seconds` 字段反映当前数据年龄。
+- 数据更新周期为 18 分钟，健康检查接口的 `snapshot_age_seconds` 字段反映当前数据年龄。
 - 上游数据源中断时，服务保留最后一份可用快照，健康检查状态转为 `degraded`。
 - 卫星详情提供最近 30 天的历元历史（每星每种星历类型按历元保存，详情接口单次最多返回 200 条）；历史自服务部署后开始积累，不回填部署前历元。
 - 广播星历为公开数据，精度以各系统广播星历本身为准；轨道外推结果仅供展示与工程参考。
