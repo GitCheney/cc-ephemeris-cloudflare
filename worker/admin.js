@@ -534,7 +534,7 @@ function dataSources(nowUnix) {
     {
       name: "BKG 实时广播星历 brdc_last.rnx.Z",
       purpose: "主数据源，覆盖 GPS / BDS / Galileo / GLONASS / QZSS（不含 NavIC）",
-      frequency: "源站约每 15 分钟滚动更新；本服务每 15 分钟同步拉取",
+      frequency: "源站约每 15 分钟滚动更新；本服务每 18 分钟同步拉取",
       template: null,
       urls: [{
         label: "固定地址",
@@ -771,7 +771,7 @@ async function storagePage(env, days, token, message = "") {
       </form>` : ""}
     </div>
     <div class="row">
-      <div><strong>自动清理 · ${policy ? `保留 ${policy} 天` : "已关闭"}</strong><p>开启后，定时任务每 15 分钟自动删除过期访问统计。与上方手动预览相互独立。</p></div>
+      <div><strong>自动清理 · ${policy ? `保留 ${policy} 天` : "已关闭"}</strong><p>开启后，定时任务自动删除过期访问统计。与上方手动预览相互独立。</p></div>
       <form action="/admin/storage/policy" method="post">
         <input type="hidden" name="issued" value="${issued}">
         <input type="hidden" name="signature" value="${policySignature}">

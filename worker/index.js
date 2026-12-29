@@ -1,5 +1,5 @@
 // CC广播星历服务 Cloudflare Worker
-// 数据由 GitHub Actions 每 15 分钟生成并写入 KV，本 Worker 只读 KV 返回。
+// 数据由 GitHub Actions 每 18 分钟生成并写入 KV，本 Worker 只读 KV 返回。
 // 页面与静态资源由 wrangler [assets] (public/) 托管，与原 FastAPI 版界面一致；
 // 计算型 API (orbit/positions、skyplot、tracks 等) 在浏览器端由
 // public/static/cf-shim.js 计算 (Workers 免费档 CPU 10 ms/请求不够)。
@@ -159,25 +159,22 @@ function ephemerisRows(doc, q) {
   return rows;
 }
 
-// GitHub Actions cron 为 UTC 每小时 3/18/33/48 分 (sync.yml), 据此推算下次同步,
-// 供首页倒计时 (原版由 APScheduler 给出)。
+// 同步节奏与原 FastAPI 版一致: 北京时间 00:00 起的 18 分钟网格
+// (00:00、00:18、00:36、00:54、01:12…)。北京时间零点对应
+// Unix 时间戳 mod 1080 == 360 (UTC+8 偏移 28800 秒, 28800 mod 1080
+// = 720), 故网格点满足 t mod 1080 == 360, 跨小时/跨天自动延续。
+const SYNC_INTERVAL_SECONDS = 18 * 60;
+const SYNC_GRID_OFFSET = 360; // 网格点 Unix 时间戳 mod 1080 的余数
+
+function lastSyncGridAt(nowUnix) {
+  return nowUnix - ((nowUnix - SYNC_GRID_OFFSET) % SYNC_INTERVAL_SECONDS
+    + SYNC_INTERVAL_SECONDS) % SYNC_INTERVAL_SECONDS;
+}
+
 function syncMeta(nowUnix) {
-  const marks = [3, 18, 33, 48];
-  const d = new Date(nowUnix * 1000);
-  let next = null;
-  for (const m of marks) {
-    const t = Date.UTC(
-      d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), m,
-    ) / 1000;
-    if (t > nowUnix) { next = t; break; }
-  }
-  if (next == null) {
-    next = Date.UTC(
-      d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours() + 1, 3,
-    ) / 1000;
-  }
+  const next = lastSyncGridAt(nowUnix) + SYNC_INTERVAL_SECONDS;
   return {
-    interval_minutes: 15,
+    interval_minutes: 18,
     next_sync_at: next,
     next_sync_in: Math.max(0, next - nowUnix),
   };
@@ -479,10 +476,13 @@ const CACHEABLE = /^\/(valid\/[a-z]+\.json|api\/v1\/(export\.json|rinex\/nav|b4(
 
 
 /* ---------------- 定时任务: 同步触发与保活 ----------------
- * GitHub schedule 触发可能延迟或丢弃, 因此由 Worker Cron Trigger
- * 兜底: 每 15 分钟检查快照年龄, 超过 10 分钟未更新时通过
- * GitHub API 触发同步 workflow。每月另提交一次保活记录, 避免
- * 公开仓库因长期无活动被自动禁用定时任务。
+ * 同步节奏为北京时间 00:00 起的 18 分钟网格。GitHub schedule
+ * 触发可能延迟或丢弃, 因此由 Worker Cron Trigger 兜底: 每
+ * 6 分钟在网格点后 2 分钟起检查 (cron 分钟 2,8,14,…,56),
+ * 若快照生成时刻早于最近网格点 (本轮尚未同步), 通过 GitHub
+ * API 触发同步 workflow; 触发失败时下一检查点自动重试, 同步
+ * 成功后快照越过网格点, 不重复触发。每月另提交一次保活记录,
+ * 避免公开仓库因长期无活动被自动禁用定时任务。
  * 需要 Worker Secret: GITHUB_TOKEN (公开仓 Contents/Actions 读写)。
  */
 const GITHUB_REPO = "GitCheney/cc-ephemeris-cloudflare";
@@ -502,8 +502,10 @@ async function githubApi(env, path, options = {}) {
 async function triggerSyncIfStale(env) {
   if (!env.GITHUB_TOKEN) return;
   const health = await readDoc(env, "health");
-  const age = Math.floor(Date.now() / 1000) - (health?.generated_at_unix || 0);
-  if (health && age < 600) return;
+  const nowUnix = Math.floor(Date.now() / 1000);
+  // 本轮网格已同步 (快照生成时刻不早于最近网格点) 则不触发;
+  // 无快照或快照停留在上一网格之前时触发, 失败后每 6 分钟重试。
+  if (health && (health.generated_at_unix || 0) >= lastSyncGridAt(nowUnix)) return;
   await githubApi(env, "/actions/workflows/sync.yml/dispatches", {
     method: "POST",
     body: JSON.stringify({ ref: "main" }),
@@ -532,7 +534,7 @@ export default {
       ctx.waitUntil(monthlyKeepalive(env));
     } else {
       ctx.waitUntil(triggerSyncIfStale(env));
-      // 后台自动清理开启时, 随 15 分钟定时任务删除过期访问统计
+      // 后台自动清理开启时, 随定时任务删除过期访问统计
       ctx.waitUntil(autoCleanTraffic(env).catch(() => {}));
     }
   },
@@ -791,7 +793,7 @@ async function handleRequest(request, env) {
     if (path === "/api/v1/sync") {
       // Cloudflare 版同步由 GitHub Actions 定时触发, 无手动触发入口
       return jsonResponse(
-        { detail: "Cloudflare 版不支持手动同步, 由 GitHub Actions 每 15 分钟自动同步" },
+        { detail: "Cloudflare 版不支持手动同步, 由 GitHub Actions 每 18 分钟自动同步" },
         501,
       );
     }
