@@ -67,10 +67,13 @@ async function loadTiles() {
     const up = $('uptime');
     const upSec = Math.max(0, h.uptime_seconds || 0);
     const upDays = Math.floor(upSec / 86400);
+    const upHours = Math.floor((upSec % 86400) / 3600);
+    const upMinutes = Math.floor((upSec % 3600) / 60);
     up.textContent = upDays >= 1
-      ? upDays + 'd ' + Math.floor((upSec % 86400) / 3600) + 'h'
-      : Math.floor(upSec / 3600) + 'h '
-        + Math.floor((upSec % 3600) / 60) + 'm';
+      ? upDays + ' 天 ' + upHours + ' 小时'
+      : upHours >= 1
+        ? upHours + ' 小时 ' + upMinutes + ' 分钟'
+        : upMinutes + ' 分钟';
 
     // 下次同步时刻: health 与 stats 都给了一份, 缺一个还能用另一个兜底
     state.nextSyncAt = (h.sync && h.sync.next_sync_at) || (s.sync && s.sync.next_sync_at) || null;
@@ -283,7 +286,7 @@ function drawChart(hourly) {
   const total = slots.reduce((a, s) => a + s.count, 0);
   const sum = $('hourly-sum');
   if (sum) {
-    sum.innerHTML = '24 小时新入库 <b>' + num(total) + '</b> 条 · 峰值 <b>'
+    sum.innerHTML = '24 小时历元星历 <b>' + num(total) + '</b> 条 · 峰值 <b>'
       + max + '</b> 条/时';
   }
   const xlab = $('hourly-x');
