@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1700" height="2550" viewBox="0 0 1700 2550">
+  <defs>
+    <style>
+      .title{font-family:'Microsoft YaHei',sans-serif;font-size:30px;font-weight:bold;fill:#17324d}.sub{font-family:'Microsoft YaHei',sans-serif;font-size:15px;fill:#5c6f82}.h{font-family:'Microsoft YaHei',sans-serif;font-size:17px;font-weight:bold;fill:#18334e}.t{font-family:'Microsoft YaHei',sans-serif;font-size:14px;fill:#2d4051}.s{font-family:'Microsoft YaHei',sans-serif;font-size:12px;fill:#506579}.label{font-family:'Microsoft YaHei',sans-serif;font-size:13px;font-weight:bold;fill:#a46115}.box{fill:#eef6ff;stroke:#367fbd;stroke-width:2.2}.query{fill:#eefaf5;stroke:#2e946b;stroke-width:2.2}.control{fill:#fff4e7;stroke:#e5862c;stroke-width:2.2}.decision{fill:#fff9e5;stroke:#d39b23;stroke-width:2.2}.stop{fill:#fff0f0;stroke:#c95050;stroke-width:2.2}.note{fill:#fafcfe;stroke:#8aa3b9;stroke-width:1.6;stroke-dasharray:6 4}.line{stroke:#486276;stroke-width:2.2;fill:none;marker-end:url(#arrow)}.dash{stroke:#8196a7;stroke-width:1.5;fill:none;stroke-dasharray:6 4}
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L0,6 L9,3 z" fill="#486276"/></marker>
+  </defs>
+  <rect width="1700" height="2150" fill="#fff"/>
+  <rect x="50" y="28" width="1600" height="78" rx="14" fill="#f3f8fc"/>
+  <text x="850" y="67" class="title" text-anchor="middle">诱骗配置控制平台开发流程图</text>
+  <text x="850" y="93" class="sub" text-anchor="middle">依据《导航信号源产品应用开发接口协议（B4版）》｜供客户控制平台开发与联调参考</text>
+
+  <rect x="670" y="130" width="360" height="54" rx="26" class="box"/><text x="850" y="164" class="h" text-anchor="middle">无雷达配合方式 / 上电启动</text>
+  <path d="M850 184 V215" class="line"/>
+  <rect x="625" y="215" width="450" height="68" rx="10" class="box"/><text x="850" y="245" class="h" text-anchor="middle">1. 初始化通信</text><text x="850" y="267" class="s" text-anchor="middle">设备固定 UDP 端口 9099；按协议封装 UTF-8 JSON 报文</text>
+  <path d="M850 283 V314" class="line"/>
+  <rect x="625" y="314" width="450" height="68" rx="10" class="box"/><text x="850" y="344" class="h" text-anchor="middle">2. 发送 619 登录报文</text><text x="850" y="366" class="s" text-anchor="middle">写入接收端 IP、端口等信息；设备周期上报 600</text>
+  <path d="M850 382 V413" class="line"/>
+  <rect x="625" y="413" width="450" height="68" rx="10" class="query"/><text x="850" y="443" class="h" text-anchor="middle">3. 接收并解析 600 心跳巡检</text><text x="850" y="465" class="s" text-anchor="middle">系统、时钟、当前位置、设备类型及频点开关状态</text>
+  <path d="M850 481 V512" class="line"/>
+  <rect x="625" y="512" width="450" height="68" rx="10" class="control"/><text x="850" y="542" class="h" text-anchor="middle">4. 602 关闭发射（安全初始态）</text><text x="850" y="564" class="s" text-anchor="middle">确认所有频点保持关闭后，再进入参数配置</text>
+  <path d="M850 580 V611" class="line"/>
+  <rect x="625" y="611" width="450" height="68" rx="10" class="query"/><text x="850" y="641" class="h" text-anchor="middle">5. 解析 600 设备类型（iDevType）</text><text x="850" y="663" class="s" text-anchor="middle">确认支持的频点与能力范围</text>
+  <path d="M850 679 V704" class="line"/>
+  <polygon points="850,704 1010,765 850,826 690,765" class="decision"/><text x="850" y="760" class="h" text-anchor="middle">设备是否就绪？</text><text x="850" y="782" class="s" text-anchor="middle">iOcxoSta = 3 且 iSysSta = 2</text>
+  <path d="M690 765 H515 V546 H625" class="line"/><text x="525" y="750" class="label">否：继续解析 600</text>
+  <path d="M850 826 V856" class="line"/><text x="874" y="845" class="label">是</text>
+  <rect x="625" y="856" width="450" height="70" rx="10" class="query"/><text x="850" y="885" class="h" text-anchor="middle">6. 解析 600 设备经纬度</text><text x="850" y="908" class="s" text-anchor="middle">dbFixLon / dbFixLat / dbFixAlt</text>
+  <path d="M850 926 V957" class="line"/>
+  <rect x="625" y="957" width="450" height="70" rx="10" class="control"/><text x="850" y="986" class="h" text-anchor="middle">7. 601 设置设备经纬度</text><text x="850" y="1009" class="s" text-anchor="middle">同步定位位置；设备移动并重定位后重新设置</text>
+  <path d="M850 1027 V1052" class="line"/>
+  <polygon points="850,1052 1010,1113 850,1174 690,1113" class="decision"/><text x="850" y="1108" class="h" text-anchor="middle">星历是否有效？</text><text x="850" y="1130" class="s" text-anchor="middle">sWorkStaXXX 的 B2 = 0</text>
+  <path d="M1010 1113 H1170 V546 H1075" class="line"/><rect x="1200" y="1060" width="160" height="32" rx="9" fill="#fff"/><text x="1213" y="1083" class="label">否：等待星历</text>
+  <path d="M850 1174 V1204" class="line"/><text x="874" y="1193" class="label">是</text>
+  <rect x="625" y="1204" width="450" height="58" rx="10" class="control"/><text x="850" y="1240" class="h" text-anchor="middle">8. 选择诱骗功能模式</text>
+
+  <path d="M850 1262 V1292 H285 V1320" class="line"/><path d="M850 1262 V1320" class="line"/><path d="M850 1262 V1292 H1415 V1320" class="line"/>
+  <rect x="185" y="1267" width="200" height="25" rx="8" fill="#fff"/><text x="285" y="1285" class="label" text-anchor="middle">定向驱离</text>
+  <rect x="750" y="1267" width="200" height="25" rx="8" fill="#fff"/><text x="850" y="1285" class="label" text-anchor="middle">坠机（盘旋）</text>
+  <rect x="1315" y="1267" width="200" height="25" rx="8" fill="#fff"/><text x="1415" y="1285" class="label" text-anchor="middle">禁飞区（定点位置）</text>
+  <rect x="105" y="1320" width="360" height="60" rx="10" class="control"/><text x="285" y="1357" class="h" text-anchor="middle">601 设置设备经纬度</text>
+  <rect x="670" y="1320" width="360" height="60" rx="10" class="control"/><text x="850" y="1357" class="h" text-anchor="middle">601 设置设备经纬度</text>
+  <rect x="1235" y="1320" width="360" height="60" rx="10" class="control"/><text x="1415" y="1357" class="h" text-anchor="middle">601 设置禁飞区经纬度</text>
+  <path d="M285 1380 V1408" class="line"/><path d="M850 1380 V1408" class="line"/><path d="M1415 1380 V1408" class="line"/>
+  <rect x="105" y="1408" width="360" height="60" rx="10" class="control"/><text x="285" y="1445" class="h" text-anchor="middle">604 设置通道时延</text>
+  <rect x="670" y="1408" width="360" height="60" rx="10" class="control"/><text x="850" y="1445" class="h" text-anchor="middle">604 设置通道时延</text>
+  <rect x="1235" y="1408" width="360" height="60" rx="10" class="control"/><text x="1415" y="1445" class="h" text-anchor="middle">604 设置通道时延</text>
+  <path d="M285 1468 V1496" class="line"/><path d="M850 1468 V1496" class="line"/><path d="M1415 1468 V1496" class="line"/>
+  <rect x="105" y="1496" width="360" height="60" rx="10" class="control"/><text x="285" y="1533" class="h" text-anchor="middle">603 设置功率衰减</text>
+  <rect x="670" y="1496" width="360" height="60" rx="10" class="control"/><text x="850" y="1533" class="h" text-anchor="middle">603 设置功率衰减</text>
+  <rect x="1235" y="1496" width="360" height="60" rx="10" class="control"/><text x="1415" y="1533" class="h" text-anchor="middle">603 设置功率衰减</text>
+  <path d="M285 1556 V1584" class="line"/><path d="M850 1556 V1584" class="line"/><path d="M1415 1556 V1610 H850" class="line"/>
+  <rect x="105" y="1584" width="360" height="60" rx="10" class="control"/><text x="285" y="1621" class="h" text-anchor="middle">608 设置速度和方向</text>
+  <rect x="670" y="1584" width="360" height="60" rx="10" class="control"/><text x="850" y="1621" class="h" text-anchor="middle">610 设置圆周运动</text>
+  <path d="M285 1644 V1674 H850 V1698" class="line"/><path d="M850 1644 V1698" class="line"/>
+  <rect x="595" y="1698" width="510" height="70" rx="10" class="control"/><text x="850" y="1727" class="h" text-anchor="middle">9. 602 开启所有频点发射</text><text x="850" y="1750" class="s" text-anchor="middle">按已选择模式持续运行</text>
+  <path d="M850 1768 V1798" class="line"/>
+  <rect x="595" y="1798" width="510" height="70" rx="10" class="query"/><text x="850" y="1827" class="h" text-anchor="middle">10. 运行中持续解析 600 状态</text><text x="850" y="1850" class="s" text-anchor="middle">监测设备、定位、星历及频点运行状态</text>
+  <path d="M850 1868 V1892" class="line"/>
+  <polygon points="850,1892 990,1948 850,2004 710,1948" class="decision"/><text x="850" y="1943" class="h" text-anchor="middle">诱骗是否结束？</text><text x="850" y="1964" class="s" text-anchor="middle">否：继续运行与监控</text>
+  <path d="M990 1948 H1190 V1833 H1105" class="line"/><path d="M850 2004 V2032" class="line"/>
+  <rect x="625" y="2032" width="450" height="58" rx="10" class="stop"/><text x="850" y="2068" class="h" text-anchor="middle">11. 602 关闭所有频点发射</text>
+  <path d="M850 2090 V2110" class="line"/><rect x="700" y="2110" width="300" height="30" rx="15" class="stop"/><text x="850" y="2132" class="h" text-anchor="middle">流程结束</text>
+
+  <rect x="1200" y="200" width="410" height="285" rx="10" class="note"/><text x="1225" y="232" class="h">状态与频点说明</text><text x="1225" y="260" class="t">600 心跳需持续解析：iSysSta、iOcxoSta、dbFixLon/Lat/Alt、</text><text x="1225" y="282" class="t">iDevType、iFreqSwitchSta 及设备基础工作状态。</text><text x="1225" y="309" class="t">基础频点：GPS-L1、BDS-B1I、GLO-G1、GAL-E1。</text><text x="1225" y="336" class="t">扩展频点：发送 739 查询，解析 789 反馈中的 iState、</text><text x="1225" y="358" class="t">sWorkSta、iSatNum、aPRN、iSwitch、fAtten、fDelay。</text><text x="1225" y="385" class="t">平台应按频点展示星历、发射开关、卫星数与异常状态。</text><text x="1225" y="416" class="s">设备未就绪或星历无效时，保持关闭发射并继续等待状态更新。</text><path d="M1075 645 H1200 V342" class="dash"/>
+  <rect x="60" y="835" width="380" height="100" rx="10" class="note"/><text x="85" y="865" class="h">定位同步原则</text><text x="85" y="891" class="t">设备静止时，上电记录一次位置；</text><text x="85" y="916" class="t">设备移动时，关发射并重定位后记录新位置。</text><path d="M440 885 H625" class="dash"/>
+  <rect x="50" y="2165" width="1600" height="350" rx="14" fill="#f7fafc" stroke="#8aa3b9" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <text x="80" y="2200" class="h">配置参数说明</text>
+  <rect x="80" y="2220" width="1540" height="72" rx="10" class="note"/>
+  <text x="105" y="2249" class="h">604 设置通道时延</text>
+  <text x="105" y="2276" class="t">精准诱骗时，信号时延按照目标距离进行设置，其换算关系为：时延（ns）= 距离（m）×（-3.3 ns/m）</text>
+  <rect x="80" y="2305" width="1540" height="105" rx="10" class="note"/>
+  <text x="105" y="2334" class="h">603 设置功率衰减</text>
+  <text x="105" y="2361" class="t">在不考虑环境影响的情况下，可将输出功率设置为最大（衰减设为 0 dB）；若系统接入功放，</text>
+  <text x="105" y="2384" class="t">则应将衰减设置为功放允许的最小值，并确保功放始终工作在线性区域。</text>
+  <rect x="80" y="2425" width="1540" height="72" rx="10" class="note"/>
+  <text x="105" y="2454" class="h">610 设置圆周运动</text>
+  <text x="105" y="2481" class="t">圆周运动速度越大，无人机越容易因过载或控制失稳而发生坠机。通常无人机的典型飞行速度小于 20 m/s，因此建议运动模式的速度上限不超过 30 m/s。</text>
+</svg>

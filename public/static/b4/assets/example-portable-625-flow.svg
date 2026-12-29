@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1900" viewBox="0 0 1600 1900">
+  <defs>
+    <style>
+      .title{font-family:'Microsoft YaHei','Noto Sans CJK SC',sans-serif;font-size:29px;font-weight:700;fill:#16324f}
+      .subtitle{font-family:'Microsoft YaHei','Noto Sans CJK SC',sans-serif;font-size:15px;fill:#5c6f82}
+      .h{font-family:'Microsoft YaHei','Noto Sans CJK SC',sans-serif;font-size:17px;font-weight:700;fill:#17324d}
+      .t{font-family:'Microsoft YaHei','Noto Sans CJK SC',sans-serif;font-size:14px;fill:#263746}
+      .s{font-family:'Microsoft YaHei','Noto Sans CJK SC',sans-serif;font-size:12px;fill:#4d6173}
+      .code{font-family:Consolas,'Courier New',monospace;font-size:12px;fill:#253a4d}
+      .step{fill:#eef6ff;stroke:#377fbe;stroke-width:2.2}
+      .query{fill:#eefaf5;stroke:#2e946b;stroke-width:2.2}
+      .control{fill:#fff4e7;stroke:#e5862c;stroke-width:2.2}
+      .start{fill:#e9f8ed;stroke:#39965a;stroke-width:2.2}
+      .stop{fill:#fff0f0;stroke:#c95050;stroke-width:2.2}
+      .decision{fill:#fff9e6;stroke:#d39c25;stroke-width:2.2}
+      .note{fill:#fafcfe;stroke:#8da4b8;stroke-width:1.6;stroke-dasharray:6 4}
+      .line{stroke:#496276;stroke-width:2.2;fill:none;marker-end:url(#arrow)}
+      .dash{stroke:#8498a9;stroke-width:1.5;fill:none;stroke-dasharray:6 4}
+      .badge{font-family:'Microsoft YaHei','Noto Sans CJK SC',sans-serif;font-size:12px;font-weight:700;fill:#fff}
+      .label{font-family:'Microsoft YaHei','Noto Sans CJK SC',sans-serif;font-size:13px;font-weight:700;fill:#a15d13}
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L0,6 L9,3 z" fill="#496276"/></marker>
+  </defs>
+
+  <rect width="1600" height="1900" fill="#ffffff"/>
+  <rect x="50" y="28" width="1500" height="78" rx="14" fill="#f3f8fc"/>
+  <text x="800" y="66" class="title" text-anchor="middle">便携式诱骗配置汇总开发流程图</text>
+  <text x="800" y="92" class="subtitle" text-anchor="middle">依据《导航信号源产品应用开发接口协议（B4版）》｜发信号与诱骗模式均通过 625 指令控制</text>
+
+  <!-- Main process -->
+  <rect x="560" y="135" width="300" height="58" rx="29" class="start"/>
+  <text x="710" y="160" class="h" text-anchor="middle">客户端启动</text>
+  <text x="710" y="180" class="s" text-anchor="middle">建立 UDP 收发与报文解析模块</text>
+
+  <path d="M710 193 V225" class="line"/>
+  <rect x="485" y="225" width="450" height="82" rx="11" class="step"/>
+  <circle cx="515" cy="253" r="15" fill="#377fbe"/><text x="515" y="258" class="badge" text-anchor="middle">1</text>
+  <text x="545" y="252" class="h">初始化通信</text>
+  <text x="545" y="276" class="t">设备固定 UDP 端口 9099；按协议封装 UTF-8 JSON 报文</text>
+  <text x="545" y="296" class="s">客户端需准备接收 IP / 端口，用于心跳与查询反馈</text>
+
+  <path d="M710 307 V339" class="line"/>
+  <rect x="485" y="339" width="450" height="78" rx="11" class="step"/>
+  <circle cx="515" cy="367" r="15" fill="#377fbe"/><text x="515" y="372" class="badge" text-anchor="middle">2</text>
+  <text x="545" y="365" class="h">发送 619 登录报文</text>
+  <text x="545" y="389" class="t">写入接收端 IP、端口等信息，建立设备与客户端的通信关联</text>
+  <text x="545" y="407" class="s">设备收到 619 后才响应后续控制指令，并开始周期上报 600</text>
+
+  <path d="M710 417 V449" class="line"/>
+  <rect x="485" y="449" width="450" height="82" rx="11" class="query"/>
+  <circle cx="515" cy="477" r="15" fill="#2e946b"/><text x="515" y="482" class="badge" text-anchor="middle">3</text>
+  <text x="545" y="475" class="h">接收并解析 600 心跳巡检</text>
+  <text x="545" y="499" class="t">解析系统状态、时钟状态、当前位置、设备类型及频点开关状态</text>
+  <text x="545" y="519" class="s">600 持续作为状态来源；按需 736 查询、解析 786 反馈补齐诱骗控制状态</text>
+
+  <path d="M710 531 V555" class="line"/>
+  <polygon points="710,555 855,615 710,675 565,615" class="decision"/>
+  <text x="710" y="610" class="h" text-anchor="middle">设备是否满足配置前提？</text>
+  <text x="710" y="632" class="s" text-anchor="middle">依据 600 的系统 / 时钟 / 设备状态判定</text>
+  <path d="M565 615 H360 V490 H485" class="line"/>
+  <text x="465" y="602" class="label">否：继续等待 600</text>
+  <path d="M710 675 V710" class="line"/>
+  <text x="732" y="698" class="label">是</text>
+
+  <!-- query cards -->
+  <rect x="115" y="710" width="365" height="160" rx="11" class="query"/>
+  <text x="140" y="741" class="h">4A. 解析设备类型与频点信息</text>
+  <text x="140" y="768" class="t">从 600 解析 iDevType，判断是否需要扩展频点查询</text>
+  <text x="140" y="792" class="t">需要：发送 739、解析 789；无需：使用 600 基础频点状态</text>
+  <text x="140" y="817" class="s">789 重点：iState、sWorkSta、iSatNum、aPRN、</text>
+  <text x="140" y="837" class="s">iSwitch、fAtten、fDelay 及各 aFreqInfo* 数组</text>
+  <rect x="140" y="848" width="78" height="19" rx="9" fill="#2e946b"/><text x="179" y="862" class="badge" text-anchor="middle">739 → 789</text>
+
+  <rect x="525" y="710" width="370" height="160" rx="11" class="query"/>
+  <text x="550" y="741" class="h">4B. 诱骗控制状态补齐</text>
+  <text x="550" y="768" class="t">发送 736 通用查询（可一次请求全部状态）</text>
+  <text x="550" y="792" class="t">解析 786 通用查询反馈</text>
+  <text x="550" y="817" class="s">运行、发射、接收、告警、工作模式、朝向、</text>
+  <text x="550" y="837" class="s">驱离方向、功率挡位、速度挡位及 iState</text>
+  <rect x="550" y="848" width="78" height="19" rx="9" fill="#2e946b"/><text x="589" y="862" class="badge" text-anchor="middle">736 → 786</text>
+
+  <rect x="940" y="710" width="370" height="160" rx="11" class="note"/>
+  <text x="965" y="741" class="h">状态模型建立</text>
+  <text x="965" y="768" class="t">600：设备实时健康 / 定位 / 基础频点状态</text>
+  <text x="965" y="792" class="t">789：逐频点工作、卫星、开关及射频参数</text>
+  <text x="965" y="816" class="t">786：诱骗设备运行、发射和模式等控制状态</text>
+  <text x="965" y="842" class="s">界面状态以三类报文合并显示，并对失败/不支持提示</text>
+
+  <path d="M710 675 V695 H300 V710" class="line"/>
+  <path d="M710 675 V710" class="line"/>
+  <path d="M710 675 V695 H1125 V710" class="line"/>
+  <path d="M300 870 V906 H710 V924" class="line"/>
+  <path d="M710 870 V924" class="line"/>
+  <path d="M1125 870 V906 H710" class="line"/>
+
+  <rect x="455" y="924" width="510" height="98" rx="11" class="control"/>
+  <circle cx="485" cy="954" r="15" fill="#e5862c"/><text x="485" y="959" class="badge" text-anchor="middle">5</text>
+  <text x="515" y="950" class="h">通过 625 选择功能并设置诱骗参数</text>
+  <text x="515" y="975" class="t">航向诱导使用 iSwitchHeadingCtrl；诱骗模式使用 iSwitchLureCtrl</text>
+  <text x="515" y="996" class="s">两者不可同时生效；速度 / 功率挡位及设备朝向同由 625 配置</text>
+
+  <path d="M710 1022 V1052" class="line"/>
+  <rect x="105" y="1052" width="325" height="130" rx="11" class="control"/>
+  <text x="130" y="1081" class="h">航向诱导 / 驱离</text>
+  <text x="130" y="1108" class="t">625：iSwitchHeadingCtrl = 0~360</text>
+  <text x="130" y="1132" class="s">配合 iDeviceHeading 实时更新设备朝向</text>
+  <text x="130" y="1155" class="s">不同时设置 iSwitchLureCtrl</text>
+
+  <rect x="460" y="1052" width="325" height="130" rx="11" class="control"/>
+  <text x="485" y="1081" class="h">圆周运动诱骗</text>
+  <text x="485" y="1108" class="t">625：iSwitchLureCtrl = 2</text>
+  <text x="485" y="1132" class="s">按需设置 iSwitchSpeedGear / iSwitchPowerGear</text>
+  <text x="485" y="1155" class="s">相关参数以设备配置文件为准</text>
+
+  <rect x="815" y="1052" width="325" height="130" rx="11" class="control"/>
+  <text x="840" y="1081" class="h">迫降诱骗</text>
+  <text x="840" y="1108" class="t">625：iSwitchLureCtrl = 3</text>
+  <text x="840" y="1132" class="s">先确保配置文件中已配置禁飞区坐标</text>
+  <text x="840" y="1155" class="s">速度挡位 3 为坠机档位，谨慎使用</text>
+
+  <rect x="1170" y="1052" width="325" height="130" rx="11" class="control"/>
+  <text x="1195" y="1081" class="h">压制干扰</text>
+  <text x="1195" y="1108" class="t">625：iSwitchLureCtrl = 4</text>
+  <text x="1195" y="1132" class="s">按实际需求选择频点与功率挡位</text>
+  <text x="1195" y="1155" class="s">执行前确认授权与安全边界</text>
+
+  <path d="M710 1022 V1035 H268 V1052" class="line"/>
+  <path d="M710 1022 V1035 H622 V1052" class="line"/>
+  <path d="M710 1022 V1035 H978 V1052" class="line"/>
+  <path d="M710 1022 V1035 H1332 V1052" class="line"/>
+  <path d="M268 1182 V1210 H710 V1230" class="line"/>
+  <path d="M622 1182 V1210 H710" class="line"/>
+  <path d="M978 1182 V1210 H710" class="line"/>
+  <path d="M1332 1182 V1210 H710" class="line"/>
+
+  <rect x="455" y="1230" width="510" height="84" rx="11" class="step"/>
+  <circle cx="485" cy="1259" r="15" fill="#377fbe"/><text x="485" y="1264" class="badge" text-anchor="middle">6</text>
+  <text x="515" y="1256" class="h">按需同步诱骗位置（601）</text>
+  <text x="515" y="1280" class="t">填写 dbLon / dbLat / dbAlt；设备移动或位置变化后重新同步</text>
+  <text x="515" y="1299" class="s">仅在业务需要设置诱骗位置时执行</text>
+
+  <path d="M710 1314 V1344" class="line"/>
+  <rect x="455" y="1344" width="510" height="96" rx="11" class="control"/>
+  <circle cx="485" cy="1374" r="15" fill="#e5862c"/><text x="485" y="1379" class="badge" text-anchor="middle">7</text>
+  <text x="515" y="1370" class="h">通过 625 发信号 / 开启发射</text>
+  <text x="515" y="1395" class="t">全局开关：iSwitchEmit = 1；分频点：iSwitchEmitAsType 位图</text>
+  <text x="515" y="1416" class="s">先完成步骤 5 的功能选择，再下发发射开关（协议要求）</text>
+
+  <path d="M710 1440 V1470" class="line"/>
+  <rect x="455" y="1470" width="510" height="88" rx="11" class="query"/>
+  <circle cx="485" cy="1500" r="15" fill="#2e946b"/><text x="485" y="1505" class="badge" text-anchor="middle">8</text>
+  <text x="515" y="1496" class="h">运行中持续监控与闭环校验</text>
+  <text x="515" y="1520" class="t">持续解析 600；按需轮询 739→789 与 736→786</text>
+  <text x="515" y="1539" class="s">发现告警、状态异常或反馈失败时，停止发射并提示处理</text>
+
+  <path d="M710 1558 V1582" class="line"/>
+  <polygon points="710,1582 845,1640 710,1698 575,1640" class="decision"/>
+  <text x="710" y="1635" class="h" text-anchor="middle">是否结束任务？</text>
+  <text x="710" y="1657" class="s" text-anchor="middle">人工结束 / 状态异常 / 安全策略触发</text>
+  <path d="M575 1640 H355 V1514 H455" class="line"/>
+  <text x="466" y="1625" class="label">否：继续监控</text>
+  <path d="M710 1698 V1728" class="line"/>
+  <text x="733" y="1720" class="label">是</text>
+
+  <rect x="500" y="1728" width="420" height="77" rx="11" class="stop"/>
+  <text x="710" y="1757" class="h" text-anchor="middle">通过 625 关闭信号发射</text>
+  <text x="710" y="1781" class="t" text-anchor="middle">下发 iSwitchEmit = 0，确认 600 / 786 显示发射已关闭</text>
+  <path d="M710 1805 V1830" class="line"/>
+  <rect x="560" y="1830" width="300" height="45" rx="22" class="stop"/>
+  <text x="710" y="1859" class="h" text-anchor="middle">结束（按需发送 620 注销）</text>
+
+  <!-- Protocol notes -->
+  <rect x="1080" y="190" width="410" height="250" rx="11" class="note"/>
+  <text x="1105" y="220" class="h">报文与反馈对应关系</text>
+  <text x="1105" y="250" class="t">• 619 登录后，设备周期发送 600 心跳</text>
+  <text x="1105" y="278" class="t">• 739 查询频点信息，反馈命令为 789</text>
+  <text x="1105" y="306" class="t">• 736 查询诱骗控制参数，反馈命令为 786</text>
+  <text x="1105" y="334" class="t">• 625 同时承担模式设置与发射控制</text>
+  <text x="1105" y="362" class="t">• 620 可用于注销 / 清空接收端信息</text>
+  <text x="1105" y="402" class="s">接口命令、字段值、长度及校验均以 B4 协议原文为准</text>
+  <path d="M935 490 H1080" class="dash"/>
+
+  <rect x="1080" y="470" width="410" height="205" rx="11" class="note"/>
+  <text x="1105" y="500" class="h">786 重点状态解析</text>
+  <text x="1105" y="530" class="t">iState：0 失败 / 1 成功 / 2 不支持</text>
+  <text x="1105" y="558" class="t">iDevRunRequest：初始化状态</text>
+  <text x="1105" y="586" class="t">iDevEmitRequest：关闭 / 干扰发射 / 诱骗发射</text>
+  <text x="1105" y="614" class="t">iDevRcvRequest、iDevWarnRequest：接收与告警</text>
+  <text x="1105" y="642" class="t">iDevModeRequest、Heading、ExpelAngle、功率/速度挡位</text>
+  <path d="M895 790 H1080" class="dash"/>
+
+  <rect x="1080" y="1360" width="410" height="155" rx="11" class="note"/>
+  <text x="1105" y="1390" class="h">625 关键字段</text>
+  <text x="1105" y="1420" class="t">iSwitchEmit：0 关闭 / 1 开启发射</text>
+  <text x="1105" y="1446" class="t">iSwitchEmitAsType：便携式产品的分频点发射位图</text>
+  <text x="1105" y="1472" class="t">iSwitchLureCtrl：2 圆周 / 3 迫降 / 4 压制</text>
+  <text x="1105" y="1498" class="s">航向诱导与诱骗信号模式不可同时生效</text>
+  <path d="M965 1392 H1080" class="dash"/>
+
+  <!-- legend -->
+  <rect x="95" y="132" width="285" height="78" rx="10" class="note"/>
+  <text x="115" y="157" class="h">图例</text>
+  <rect x="115" y="170" width="20" height="13" class="step"/><text x="144" y="181" class="s">通信 / 处理</text>
+  <rect x="215" y="170" width="20" height="13" class="query"/><text x="244" y="181" class="s">查询 / 解析</text>
+  <rect x="115" y="190" width="20" height="13" class="control"/><text x="144" y="201" class="s">625 控制</text>
+  <polygon points="255,188 268,196 255,204 242,196" class="decision"/><text x="277" y="201" class="s">判断</text>
+</svg>
