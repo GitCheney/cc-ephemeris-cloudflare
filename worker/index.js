@@ -30,6 +30,18 @@ const SYSTEM_ALIAS = {
 // 以此为起点计算服务已运行时长 (不要用快照年龄, 每轮同步会清零)。
 const SERVICE_START_UNIX = 1798288500; // 2026-12-26T12:35:00Z
 
+// robots.txt 由 Worker 直接返回: Cloudflare 托管规则 (content-signals)
+// 会覆盖静态文件, 走 Worker 路由才能保证 Sitemap/Disallow 生效。
+// 内容与 public/robots.txt 保持一致 (静态文件保留作兜底)。
+const ROBOTS_TXT = `User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /admin/
+Disallow: /api/
+
+Sitemap: https://eph.bot-chat.eu.org/sitemap.xml
+`;
+
 // 原版页面路由 -> assets 文件 (/azEl 为星空图别名, 与 main.py 一致)
 const PAGE_FILES = {
   "/": "/index.html",
@@ -576,6 +588,11 @@ async function handleRequest(request, env) {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const nowUnix = Math.floor(Date.now() / 1000);
     const q = url.searchParams;
+
+    // robots.txt: Worker 直接返回, 绕开 Cloudflare 托管规则覆盖
+    if (path === "/robots.txt") {
+      return textResponse(ROBOTS_TXT);
+    }
 
     // 后台管理: 访问分析与存储管理 (worker/admin.js)
     if (path === "/admin" || path.startsWith("/admin/")) {
