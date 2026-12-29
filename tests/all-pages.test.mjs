@@ -1,0 +1,74 @@
+import assert from "node:assert";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, existsSync } from "node:fs";
+
+const worker = (await import(new URL("../worker/index.js", import.meta.url))).default;
+const pub = (p) => new URL(`../public${p}`, import.meta.url);
+
+class D1Stmt {
+  constructor(db, sql, binds = []) { this.db = db; this.sql = sql; this.binds = binds; }
+  bind(...args) { return new D1Stmt(this.db, this.sql, args); }
+  async all() { return { results: this.db.prepare(this.sql).all(...this.binds) }; }
+  async first() { return this.db.prepare(this.sql).get(...this.binds) ?? null; }
+  async run() { const i = this.db.prepare(this.sql).run(...this.binds); return { success: true, meta: { changes: Number(i.changes) } }; }
+}
+class D1Mock {
+  constructor() { this.db = new DatabaseSync(":memory:"); }
+  prepare(sql) { return new D1Stmt(this.db, sql); }
+  async batch(s) { const o = []; for (const x of s) o.push(await x.run()); return o; }
+}
+const env = {
+  EPH_KV: { async get() { return null; }, async delete() {}, async list() { return { keys: [], list_complete: true }; } },
+  DB: new D1Mock(),
+  ASSETS: { async fetch(req) {
+    const p = new URL(req.url).pathname;
+    try { return new Response(readFileSync(pub(p), "utf8"), { headers: { "content-type": "text/html; charset=utf-8" } }); }
+    catch { return new Response("not found", { status: 404 }); }
+  } },
+};
+const ctx = { waitUntil(p) { this.pending = Promise.allSettled([this.pending, p]); } };
+const get = (path) => worker.fetch(new Request(`https://eph.example${path}`), env, ctx);
+
+let n = 0;
+const ok = (cond, label) => { assert.ok(cond, label); console.log(`ok ${++n} - ${label}`); };
+
+const pages = [
+  ["/", "总览"], ["/valid", "有效星历"], ["/skyplot", "星空图"],
+  ["/map", "卫星地图"], ["/orbit", "三维地球"], ["/b4", "B4 协议"],
+];
+const navHrefs = ["/", "/valid", "/skyplot", "/map", "/orbit", "/b4"];
+
+for (const [path, name] of pages) {
+  const res = await get(path);
+  const html = await res.text();
+  ok(res.status === 200, `${name} ${path} 200`);
+  ok(html.includes('name="viewport"'), `${name} 含 viewport(手机宽度适配)`);
+  for (const h of navHrefs) ok(html.includes(`href="${h}"`), `${name} 导航含 ${h}`);
+  // 本地资源引用必须存在于 public/(无 404 资源)
+  const refs = [...html.matchAll(/(?:src|href)="(\/static\/[^"?]+)(?:\?[^"]*)?"/g)].map((m) => m[1]);
+  ok(refs.length > 0, `${name} 引用本地资源 ${refs.length} 项`);
+  for (const r of new Set(refs)) ok(existsSync(pub(r)), `${name} 资源存在 ${r}`);
+  ok(!/<base\s/i.test(html), `${name} 无 <base>(锚点不被劫持)`);
+}
+
+// 后台登录页
+let res = await get("/admin/login");
+ok(res.status === 200 && (await res.text()).includes("登录"), "后台登录页 200");
+
+// B4 应用页:无 base、资源绝对路径、锚点留在本页
+res = await get("/b4-app");
+const app = await res.text();
+ok(res.status === 200, "/b4-app 200");
+ok(!/<base\s/i.test(app), "/b4-app 无 <base>(目录 #cmd 锚点不跳 /static/b4)");
+ok(app.includes('src="/static/b4/assets/app.js'), "/b4-app app.js 绝对路径");
+ok(app.includes('href="/static/b4/assets/app.css'), "/b4-app app.css 绝对路径");
+
+const js = readFileSync(pub("/static/b4/assets/app.js"), "utf8");
+ok(!/(?<!\/static\/b4\/)assets\/example-/.test(js), "app.js 流程图无未加前缀的相对路径");
+ok((js.match(/\/static\/b4\/assets\/example-/g) || []).length >= 5, "app.js 流程图均为绝对路径(含导出替换)");
+ok(js.includes('href:`#cmd-') || js.includes('href:"#cmd-'), "app.js 目录锚点为 #cmd- 形式");
+for (const kw of ["目录", "自检", "组帧", "解析"]) ok(js.includes(kw), `B4 功能文案存在:${kw}`);
+for (const f of ["app.js", "app.css", "example-control-platform-flow.svg", "example-portable-625-flow.svg"])
+  ok(existsSync(pub(`/static/b4/assets/${f}`)), `B4 资源存在 ${f}`);
+
+console.log(`\n${n} assertions passed`);
