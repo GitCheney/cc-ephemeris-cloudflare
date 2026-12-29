@@ -326,10 +326,32 @@ async function initGlobe() {
   scene.add(world);
 
   // 相机距离按画面"短边"算: 只按垂直视场算的话, 窄屏(手机)上地球会横向溢出
-  const view = { yaw: YAW0, pitch: PITCH0, zoom: 1, zoomTarget: 1 };
+  /* 任意方向旋转: 姿态用四元数累积 (trackball), 不用 yaw/pitch 欧拉角。
+   * 欧拉角俯仰到极点附近有万向锁且必须钳制; 四元数可连续翻过极点、
+   * 任意方向滑动, 无死角无跳变。初始姿态与旧版一致 (正对东经 105°、
+   * 俯仰 20°): R = Ry(YAW0) * Rx(PITCH0)。 */
+  const quat0 = new THREE.Quaternion().setFromEuler(new THREE.Euler(PITCH0, YAW0, 0, 'YXZ'));
+  /* zoom 是相机距离倍数 (1 = 默认), 放大倍率 = 1/zoom。
+   * 范围对应放大 0.6–2.5 倍: 距离倍数 1/2.5=0.4 到 1/0.6≈1.667。 */
+  const ZOOM_MIN = 0.4, ZOOM_MAX = 1 / 0.6;
+  const view = {
+    quat: quat0.clone(), zoom: 1, zoomTarget: 1,
+    spinX: 0, spinY: 0,   // 松手惯性角速度 (rad/s), 绕屏幕横轴/竖轴
+  };
   let dBase = 3.6;
-  world.rotation.order = 'YXZ';
   let tween = null;
+  const _dq = new THREE.Quaternion();
+  const _axis = new THREE.Vector3();
+  /* 绕屏幕轴旋转: 水平拖绕屏幕竖轴 (+Y), 垂直拖绕屏幕横轴 (+X),
+   * 方向与旧版一致 (右拖 yaw 增、下拖 pitch 增)。相机固定在 +Z 看向
+   * 原点, 屏幕轴即世界轴, 故增量四元数左乘 (premultiply)。 */
+  function rotateScreen(ax, ay) {
+    const angle = Math.hypot(ax, ay);
+    if (angle < 1e-12) return;
+    _axis.set(ax / angle, ay / angle, 0);
+    _dq.setFromAxisAngle(_axis, angle);
+    view.quat.premultiply(_dq).normalize();
+  }
 
   /* 地球 */
   const texW = host.clientWidth >= 720 ? 4096 : 2048;
@@ -467,8 +489,8 @@ async function initGlobe() {
     hideTip();
     host.setPointerCapture(ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    drag = { x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY, yaw: view.yaw, pitch: view.pitch, moved: 0, time: performance.now() };
-    view.vel = 0;
+    drag = { x: ev.clientX, y: ev.clientY, moved: 0, time: performance.now() };
+    view.spinX = 0; view.spinY = 0;
     tween = null;
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
@@ -481,20 +503,24 @@ async function initGlobe() {
     if (pointers.size === 2 && pinch) {
       const [a, b] = [...pointers.values()];
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
-      view.zoomTarget = clamp(view.zoomTarget * (pinch / Math.max(1, dist)), 0.42, 3.2);
+      view.zoomTarget = clamp(view.zoomTarget * (pinch / Math.max(1, dist)), ZOOM_MIN, ZOOM_MAX);
+      syncZoomButtons();
       pinch = dist;
       return;
     }
     if (drag) {
-      // 角度按拖拽起点的累计位移算; 增量只用于 moved 阈值与松手惯性。
-      // 旧写法拿单次事件增量叠加起点角度, 每帧都被重置回起点附近:
-      // yaw 靠松手惯性看起来能转, pitch 无惯性, 上下拖等于没动。
+      // 每步增量直接累积进四元数: 任意方向滑动、连续翻过极点, 无钳制。
       const stepX = ev.clientX - drag.x, stepY = ev.clientY - drag.y;
       drag.moved += Math.abs(stepX) + Math.abs(stepY);
-      view.yaw = drag.yaw + (ev.clientX - drag.x0) * 0.0058;
-      view.pitch = clamp(drag.pitch + (ev.clientY - drag.y0) * 0.0048, -1.396, 1.396);   // ±80°, 防翻转
+      const ax = stepY * 0.0048, ay = stepX * 0.0058;   // 绕屏幕横轴/竖轴的转角
+      rotateScreen(ax, ay);
+      // 惯性角速度: 本步转角 / 步时长, 指数平滑防单步抖动放大
+      const now = performance.now();
+      const dtStep = Math.max(1, now - drag.time) / 1000;
+      drag.time = now;
+      view.spinX = view.spinX * 0.6 + (ax / dtStep) * 0.4;
+      view.spinY = view.spinY * 0.6 + (ay / dtStep) * 0.4;
       drag.x = ev.clientX; drag.y = ev.clientY;
-      view.vel = stepX * 0.0058;
       idle = 0;
     } else {
       hitTest(ev);
@@ -503,6 +529,10 @@ async function initGlobe() {
   function onUp(ev) {
     if (pointers.has(ev.pointerId)) pointers.delete(ev.pointerId);
     if (pointers.size < 2) pinch = 0;
+    // 点击 (几乎没动) 或按住停顿后松手: 不带惯性, 免得点选卫星时地球窜走
+    if (drag && (drag.moved < 6 || performance.now() - drag.time > 90)) {
+      view.spinX = 0; view.spinY = 0;
+    }
     if (drag && drag.moved < 6 && state.hover) {
       const proxy = $('orbit-proxy');
       proxy.dataset.sv = state.hover.item.sv;
@@ -517,7 +547,8 @@ async function initGlobe() {
   host.addEventListener('pointerleave', () => { setHover(null); hideTip(); });
   host.addEventListener('wheel', (ev) => {
     ev.preventDefault();
-    view.zoomTarget = clamp(view.zoomTarget * Math.exp(ev.deltaY * 0.0011), 0.42, 3.2);
+    view.zoomTarget = clamp(view.zoomTarget * Math.exp(ev.deltaY * 0.0011), ZOOM_MIN, ZOOM_MAX);
+    syncZoomButtons();
   }, { passive: false });
 
   function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
@@ -659,25 +690,35 @@ async function initGlobe() {
     if (tween) {
       const k = Math.min(1, (now - tween.t0) / tween.dur);
       const e = 1 - Math.pow(1 - k, 3);
-      view.yaw = tween.yaw0 + tween.dyaw * e;
-      view.pitch = tween.pitch0 + tween.dpitch * e;
+      // 球面插值回初始姿态: 走最短弧, 从任意翻转姿态都能平滑复位
+      view.quat.slerpQuaternions(tween.q0, quat0, e);
       view.zoom = tween.z0 + tween.dz * e;
       view.zoomTarget = view.zoom;
       if (k >= 1) tween = null;
     } else if (!drag) {
-      if (Math.abs(view.vel) > 1e-5) {
-        view.yaw += view.vel * dt * 60;
-        view.vel *= Math.pow(0.02, dt);
+      if (Math.hypot(view.spinX, view.spinY) > 1e-3) {
+        // 惯性: 沿松手时的屏幕轴继续转并衰减, 不回弹
+        rotateScreen(view.spinX * dt, view.spinY * dt);
+        const decay = Math.pow(0.02, dt);
+        view.spinX *= decay; view.spinY *= decay;
         idle = 0;
       } else if (state.autoRotate && !state.hover && now - idle > 900) {
-        view.yaw += 0.035 * dt;
+        // 自转绕地轴 (本地 +Y): 增量右乘, 翻转后仍绕自身轴转
+        _dq.setFromAxisAngle(_axis.set(0, 1, 0), 0.035 * dt);
+        view.quat.multiply(_dq).normalize();
       }
     }
     if (drag) idle = now;
 
     view.zoom += (view.zoomTarget - view.zoom) * Math.min(1, dt * 9);
-    world.rotation.y = view.yaw;
-    world.rotation.x = view.pitch;
+    world.quaternion.copy(view.quat);
+    /* 标记按距离倍数反缩放, 保持屏幕尺寸恒定: 放大看地球时卫星点
+     * 不跟着胀大遮住地表, 缩小时也不缩成看不见。命中测试走投影坐标,
+     * 天然随缩放适配。 */
+    for (const m of markers) {
+      m.sprite.scale.setScalar(m.base * (m === state.hover ? 1.45 : 1) * view.zoom);
+    }
+    if (ringSprite.visible) ringSprite.scale.setScalar(spacing * 2.4 * view.zoom);
     camera.position.set(0, 0, dBase * view.zoom);
     camera.lookAt(0, 0, 0);
     renderer.render(scene, camera);
@@ -692,15 +733,31 @@ async function initGlobe() {
     b.querySelector('span').textContent = state.autoRotate ? '自转' : '已暂停';
   });
   $('btn-reset').addEventListener('click', () => {
-    let dyaw = YAW0 - view.yaw;
-    dyaw = ((dyaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
     tween = {
       t0: performance.now(), dur: 520,
-      yaw0: view.yaw, dyaw, pitch0: view.pitch, dpitch: PITCH0 - view.pitch,
+      q0: view.quat.clone(),
       z0: view.zoom, dz: 1 - view.zoom,
     };
-    view.vel = 0;
+    view.spinX = 0; view.spinY = 0;
+    view.zoomTarget = 1; syncZoomButtons();
   });
+  /* 放大/缩小按钮: 每步放大倍率 ×/÷1.25 (距离倍数反向), 平滑过渡由
+   * animate 里的 zoom 插值完成; 到限时按钮禁用。滚轮 (仅画布悬停时
+   * preventDefault, 页面其余区域正常滚动) 与双指捏合共用同一范围。 */
+  const zoomInBtn = $('btn-zoom-in'), zoomOutBtn = $('btn-zoom-out');
+  function syncZoomButtons() {
+    zoomInBtn.disabled = view.zoomTarget <= ZOOM_MIN + 1e-6;
+    zoomOutBtn.disabled = view.zoomTarget >= ZOOM_MAX - 1e-6;
+  }
+  zoomInBtn.addEventListener('click', () => {
+    view.zoomTarget = clamp(view.zoomTarget / 1.25, ZOOM_MIN, ZOOM_MAX);
+    syncZoomButtons();
+  });
+  zoomOutBtn.addEventListener('click', () => {
+    view.zoomTarget = clamp(view.zoomTarget * 1.25, ZOOM_MIN, ZOOM_MAX);
+    syncZoomButtons();
+  });
+  syncZoomButtons();
   if (!state.autoRotate) {
     const b = $('btn-spin');
     b.setAttribute('aria-pressed', 'false');
@@ -771,6 +828,7 @@ function switchView(mode) {
   $('view-globe').setAttribute('aria-pressed', String(mode === 'globe'));
   $('view-map').setAttribute('aria-pressed', String(mode === 'map'));
   $('btn-spin').hidden = $('btn-reset').hidden = mode !== 'globe';
+  $('btn-zoom-in').hidden = $('btn-zoom-out').hidden = mode !== 'globe';
   $('globe-wrap').hidden = mode !== 'globe';
   $('map-wrap').hidden = mode !== 'map';
   if (mode === 'map') drawMap();
