@@ -32,6 +32,7 @@ const PAGES = {
   "/map": "卫星地图",
   "/orbit": "三维地球",
   "/b4": "B4 协议",
+  "/api-docs": "API 接口",
 };
 const API_ROUTES = new Set([
   "/api/v1/stats", "/api/v1/systems", "/api/v1/ephemeris",

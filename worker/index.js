@@ -52,6 +52,7 @@ const PAGE_FILES = {
   "/valid": "/valid.html",
   "/b4": "/b4.html",
   "/b4-app": "/b4-app.html",
+  "/api-docs": "/api.html",
 };
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
