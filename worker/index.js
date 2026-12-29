@@ -7,7 +7,7 @@
 // 后台管理 (访问统计/存储管理) 见 worker/admin.js, 统计存 D1、对象存 KV。
 
 import {
-  autoCleanTraffic, handleAdmin, recordTraffic, trafficRoute,
+  autoCleanTraffic, b4PageVisible, handleAdmin, recordTraffic, trafficRoute,
 } from "./admin.js";
 
 const SYSTEM_ALIAS = {
@@ -38,6 +38,8 @@ const PAGE_FILES = {
   "/azEl": "/skyplot.html",
   "/map": "/map.html",
   "/valid": "/valid.html",
+  "/b4": "/b4.html",
+  "/b4-app": "/b4-app.html",
 };
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
@@ -581,12 +583,28 @@ async function handleRequest(request, env) {
     }
 
     // 页面: 转发 assets 静态文件 (/valid?download=1 为 JSON 下载)
+    // B4 协议页面由后台开关控制 (默认显示): 隐藏时 /b4 与应用入口
+    // /b4-app 返回 404, 其余页面侧边栏入口一并剥离; 每次请求读
+    // D1 开关, 切换即时生效。页面响应不缓存, 避免开关延迟。
     if (path in PAGE_FILES && !(path === "/valid" && truthy(q.get("download")))) {
-      if (env.ASSETS) {
-        const assetUrl = new URL(PAGE_FILES[path], url.origin);
-        return env.ASSETS.fetch(new Request(assetUrl, request));
+      if (!env.ASSETS) return jsonResponse({ detail: "assets 未绑定" }, 503);
+      const b4Visible = await b4PageVisible(env);
+      if (!b4Visible && (path === "/b4" || path === "/b4-app")) {
+        return jsonResponse({ detail: "not found", path }, 404);
       }
-      return jsonResponse({ detail: "assets 未绑定" }, 503);
+      const assetUrl = new URL(PAGE_FILES[path], url.origin);
+      const asset = await env.ASSETS.fetch(new Request(assetUrl, request));
+      if (path === "/b4-app" || !asset.ok) return asset;
+      let html = await asset.text();
+      if (!b4Visible) {
+        html = html.replace(
+          /<div class="nav-group" data-b4-nav>[\s\S]*?<\/div>\n/, "",
+        );
+      }
+      const headers = new Headers(asset.headers);
+      headers.set("cache-control", "no-cache");
+      headers.delete("content-length");
+      return new Response(html, { status: asset.status, headers });
     }
     if (path === "/valid" && truthy(q.get("download"))) {
       const doc = await loadValid(env, nowUnix);
