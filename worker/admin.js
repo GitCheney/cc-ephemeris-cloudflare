@@ -322,7 +322,7 @@ function adminShell(title, login, body) {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
   <title>${title} · CC广播星历服务</title>
-  <link rel="stylesheet" href="/static/admin.css?v=20261228b">
+  <link rel="stylesheet" href="/static/admin.css?v=20261229">
   <script src="/static/theme.js?v=202612180045" defer></script>
 </head>
 <body>
@@ -333,6 +333,7 @@ function adminShell(title, login, body) {
     </a>
     <nav aria-label="后台操作">
       <a href="/">返回总览</a>
+      ${login ? "" : '<a href="/admin">访问分析</a><a href="/admin/storage">存储管理</a><a href="/admin/sources">数据源</a>'}
       <button type="button" data-theme-toggle aria-label="切换深浅色" title="切换深浅色">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
       </button>
@@ -479,6 +480,120 @@ function dashboardPage(report) {
     <footer>含页面自动调用和下载，不计后台、静态资源及健康检查。异常请求指 HTTP 4xx / 5xx。按北京时间保留最近 30 个自然日。</footer>
   </main>`;
   return htmlResponse(adminShell("访问分析", false, body));
+}
+
+/* ---------------- 数据源原址 ----------------
+ * 与 scripts/export_snapshot.py 实际拉取口径一致:
+ * 主同步 sync_once() 拉 brdc_last; NavIC 补充拉 WRD_R/WRD_S 日文件
+ * (当天+昨天, UTC) 与 CIBG00IDN/KRGG00ATF 最近 3 个完整小时的
+ * _IN 小时文件, 只取其中 NavIC 记录。模板按当前 UTC 日期展开。 */
+const BKG_BRDC_DAILY_TEMPLATE =
+  "https://igs.bkg.bund.de/root_ftp/IGS/BRDC/{year}/{doy}/"
+  + "BRDC00WRD_{kind}_{year}{doy}0000_01D_MN.rnx.gz";
+const BKG_HOURLY_IN_TEMPLATE =
+  "https://igs.bkg.bund.de/root_ftp/IGS/nrt/{doy}/{hour}/"
+  + "{station}_R_{year}{doy}{hour}00_01H_IN.rnx.gz";
+
+function utcDoy(date) {
+  const start = Date.UTC(date.getUTCFullYear(), 0, 0);
+  return String(Math.floor((date - start) / 86400000)).padStart(3, "0");
+}
+
+function dailyUrl(kind, date) {
+  return BKG_BRDC_DAILY_TEMPLATE
+    .replaceAll("{year}", String(date.getUTCFullYear()))
+    .replaceAll("{doy}", utcDoy(date))
+    .replace("{kind}", kind);
+}
+
+function hourlyUrl(station, slot) {
+  return BKG_HOURLY_IN_TEMPLATE
+    .replace("{station}", station)
+    .replaceAll("{year}", String(slot.getUTCFullYear()))
+    .replaceAll("{doy}", utcDoy(slot))
+    .replaceAll("{hour}", String(slot.getUTCHours()).padStart(2, "0"));
+}
+
+function dataSources(nowUnix) {
+  const now = new Date(nowUnix * 1000);
+  const day = (daysAgo) => new Date(nowUnix * 1000 - daysAgo * 86400000);
+  const dateLabel = (d) => d.toISOString().slice(0, 10);
+  const hourStart = new Date(now);
+  hourStart.setUTCMinutes(0, 0, 0);
+  const hourly = [];
+  for (const station of ["CIBG00IDN", "KRGG00ATF"]) {
+    for (let hoursAgo = 1; hoursAgo <= 3; hoursAgo++) {
+      const slot = new Date(hourStart - hoursAgo * 3600000);
+      hourly.push({
+        label: `${station} ${dateLabel(slot)} ${String(slot.getUTCHours()).padStart(2, "0")}h UTC`,
+        url: hourlyUrl(station, slot),
+      });
+    }
+  }
+  return [
+    {
+      name: "BKG 实时广播星历 brdc_last.rnx.Z",
+      purpose: "主数据源，覆盖 GPS / BDS / Galileo / GLONASS / QZSS（不含 NavIC）",
+      frequency: "源站约每 15 分钟滚动更新；本服务每 15 分钟同步拉取",
+      template: null,
+      urls: [{
+        label: "固定地址",
+        url: "https://igs.bkg.bund.de/root_ftp/NTRIP/BRDC/brdc_last.rnx.Z",
+      }],
+    },
+    {
+      name: "BKG 日文件 BRDC00WRD_R（接收机文件合并）",
+      purpose: "NavIC 补充主源，仅取其中 NavIC 记录",
+      frequency: "日内滚动更新（约每小时）；每轮同步拉当天与昨天（UTC）两份",
+      template: BKG_BRDC_DAILY_TEMPLATE.replace("{kind}", "R"),
+      urls: [0, 1].map((daysAgo) => ({
+        label: daysAgo === 0 ? `今天 ${dateLabel(day(0))} UTC` : `昨天 ${dateLabel(day(1))} UTC`,
+        url: dailyUrl("R", day(daysAgo)),
+      })),
+    },
+    {
+      name: "BKG 日文件 BRDC00WRD_S（实时流合并）",
+      purpose: "NavIC 补充源，仅取其中 NavIC 记录",
+      frequency: "日内滚动更新（约每小时）；每轮同步拉当天与昨天（UTC）两份",
+      template: BKG_BRDC_DAILY_TEMPLATE.replace("{kind}", "S"),
+      urls: [0, 1].map((daysAgo) => ({
+        label: daysAgo === 0 ? `今天 ${dateLabel(day(0))} UTC` : `昨天 ${dateLabel(day(1))} UTC`,
+        url: dailyUrl("S", day(daysAgo)),
+      })),
+    },
+    {
+      name: "BKG 单站小时 NavIC 文件 _IN.rnx.gz",
+      purpose: "NavIC 小时补充，CIBG00IDN（印尼）/ KRGG00ATF 两站，仅取 NavIC 记录",
+      frequency: "每小时整点后数分钟生成；每轮同步拉最近 3 个完整小时",
+      template: BKG_HOURLY_IN_TEMPLATE,
+      urls: hourly,
+    },
+  ];
+}
+
+function sourcesPage(nowUnix) {
+  const urlRow = ({ label, url }) => `        <div class="source-url">
+          <span>${escapeHtml(label)}</span>
+          <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>
+          <button type="button" class="copy" data-copy="${escapeHtml(url)}">复制</button>
+        </div>`;
+  const sections = dataSources(nowUnix).map((source) => `    <section class="glass sources">
+      <h2>${escapeHtml(source.name)}</h2>
+      <p>${escapeHtml(source.purpose)}</p>
+      <p>更新频率：${escapeHtml(source.frequency)}</p>
+      ${source.template ? `<p>地址模板：<code>${escapeHtml(source.template)}</code></p>` : ""}
+${source.urls.map(urlRow).join("\n")}
+    </section>`).join("\n");
+  const body = `  <main class="dashboard">
+    <div class="heading">
+      <div><h1>数据源原址</h1><p>北京时间 · ${beijingStamp(nowUnix)} 生成实际地址（模板按 UTC 日期展开）</p></div>
+      <div class="tools"><a href="/admin">访问分析</a><a href="/admin/storage">存储管理</a><a class="refresh" href="/admin/sources">刷新</a></div>
+    </div>
+${sections}
+    <footer>以上为同步脚本实际拉取的全部数据源原址；任一补充源下载失败只跳过该源，不阻断主同步。</footer>
+  </main>
+  <script src="/static/admin-sources.js?v=20261229" defer></script>`;
+  return htmlResponse(adminShell("数据源原址", false, body));
 }
 
 function htmlResponse(html, status = 200, extraHeaders = {}) {
@@ -801,6 +916,10 @@ async function handleAdminInner(request, env) {
       return textResponse("请选择今天、近 7 天或近 30 天。", 400);
     }
     return dashboardPage(await trafficReport(env, parseInt(days, 10), now));
+  }
+
+  if (path === "/admin/sources" && request.method === "GET") {
+    return sourcesPage(now);
   }
 
   if (path === "/admin/storage" && request.method === "GET") {
