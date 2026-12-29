@@ -339,7 +339,7 @@ function adminShell(title, login, body) {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
   <title>${title} · CC广播星历服务</title>
-  <link rel="stylesheet" href="/static/admin.css?v=20261229">
+  <link rel="stylesheet" href="/static/admin.css?v=20261230">
   <script src="/static/theme.js?v=202612180045" defer></script>
 </head>
 <body>
@@ -350,7 +350,7 @@ function adminShell(title, login, body) {
     </a>
     <nav aria-label="后台操作">
       <a href="/">返回总览</a>
-      ${login ? "" : '<a href="/admin">访问分析</a><a href="/admin/storage">存储管理</a><a href="/admin/sources">数据源</a>'}
+      ${login ? "" : '<a href="/admin">访问分析</a><a href="/admin/storage">存储管理</a><a href="/admin/sources">数据源</a><a href="/admin/apis">API 接口</a>'}
       <button type="button" data-theme-toggle aria-label="切换深浅色" title="切换深浅色">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
       </button>
@@ -600,6 +600,127 @@ function dataSources(nowUnix) {
       urls: hourly,
     },
   ];
+}
+
+
+/* ---------------- API 接口总览 (后台) ----------------
+ * 公开 API 页 (/api-docs) 只展示有效星历 JSON 与 B4 加注帧两组;
+ * 其余接口文档在此总览。接口本身不做鉴权改动, 只是文档位置调整。 */
+const API_GROUPS = [
+  {
+    name: "服务状态",
+    note: "健康检查、统计与同步状态。",
+    endpoints: [
+      { method: "GET", path: "/api/v1/health", example: "/api/v1/health",
+        desc: "服务健康状态：有效星历数量、快照年龄、服务运行时长与下次同步时间。快照超过 1 小时未更新时返回 degraded 与 HTTP 503。",
+        params: "无参数", resp: "JSON，含 status、valid_count、snapshot_age_seconds、uptime_seconds、sync 等字段。" },
+      { method: "GET", path: "/api/v1/stats", example: "/api/v1/stats",
+        desc: "星历统计：各系统记录数、最近 24 小时逐小时接收量等。",
+        params: "无参数", resp: "JSON，含 hourly_last_24h 24 个小时桶与 sync 同步信息。" },
+      { method: "GET", path: "/api/v1/systems", example: "/api/v1/systems",
+        desc: "系统清单：GPS、BDS、GAL、GLO、QZSS、NAVIC 各系统卫星与有效星历数量。",
+        params: "无参数", resp: "JSON 系统列表。" },
+      { method: "GET", path: "/api/v1/sync/status", example: "/api/v1/sync/status",
+        desc: "同步状态：上次同步时间、快照年龄、有效星历数量、同步间隔与下次同步时间。",
+        params: "无参数", resp: "JSON，含 status、last_sync_at、interval_minutes（18）、next_sync_at。" },
+      { method: "POST", path: "/api/v1/sync", example: null,
+        desc: "手动同步入口：定时任务每 18 分钟自动同步，不支持手动触发，固定返回 HTTP 501。",
+        params: "无参数", resp: "JSON 错误说明（501）。" },
+    ],
+  },
+  {
+    name: "星历查询与导出",
+    note: "时间参数 from/to 支持 Unix 秒或 ISO 时间字符串；sys 取 GPS/BDS/GAL/GLO/QZSS/NAVIC。",
+    endpoints: [
+      { method: "GET", path: "/api/v1/ephemeris", example: "/api/v1/ephemeris?sys=BDS&limit=5",
+        desc: "星历列表：每星最新一条有效星历，可按系统、卫星、历元范围筛选并分页。",
+        params: "sys 系统；sv 卫星（如 C07）；from/to 历元范围；limit 默认 100 最大 1000、offset 分页；sort=epoch 按历元排序、order=asc|desc；eph_type 星历类型（INAV/FNAV）；include_secondary=1 含 Galileo F/NAV 副本；orbit=GEO|IGSO|MEO",
+        resp: "JSON，含 total、limit、offset、has_more、items。" },
+      { method: "GET", path: "/api/v1/ephemeris/{sv}", example: "/api/v1/ephemeris/C07?limit=5",
+        desc: "单星详情与历元历史：近 30 天历元记录，默认历元倒序，单次最多 200 条。",
+        params: "limit 默认 100 最大 200、offset 分页；sort=epoch、order=asc|desc（默认 desc）；eph_type；include_secondary=1 含 F/NAV 历史",
+        resp: "JSON，含 total、has_more、position_at、items；未知卫星 404。" },
+      { method: "GET", path: "/api/v1/export.json", example: "/api/v1/export.json?sys=GPS",
+        desc: "JSON 导出：按系统/卫星/历元范围导出当前有效星历；valid=1 时返回有效星历文档结构。",
+        params: "sys/sv 筛选；from/to 历元范围；valid=1 返回有效星历文档（含 F/NAV 副本）",
+        resp: "JSON，含 generated_at、filter、count、items。" },
+      { method: "GET", path: "/api/v1/rinex/nav", example: "/api/v1/rinex/nav?sys=BDS",
+        desc: "RINEX 3.04 导航文件导出（brdc_last.rnx），含 Galileo I/NAV 与 F/NAV 双份记录。",
+        params: "sys/sv 筛选；from/to 历元范围",
+        resp: "纯文本 RINEX NAV 文件下载。" },
+    ],
+  },
+  {
+    name: "页面内计算接口（仅本站页面可用）",
+    note: "由本站页面在浏览器端本地计算（cf-shim 拦截 fetch），直达 URL 返回 404，不能作为公开 API 调用。",
+    endpoints: [
+      { method: "GET", path: "/api/v1/orbit/positions?at={unix}", example: null,
+        desc: "全部有效卫星在指定时刻的位置（页面内计算）。", params: "at Unix 秒", resp: "页面内 JSON。" },
+      { method: "GET", path: "/api/v1/skyplot?lat=&lon=&alt=&min_el=&max_el=&at=&sys=", example: null,
+        desc: "指定地点/时刻的可见卫星方位角、高度角（页面内计算）。", params: "lat/lon/alt 地点，min_el/max_el 高度角范围，at 时刻，sys 系统", resp: "页面内 JSON。" },
+      { method: "GET", path: "/api/v1/orbit/tracks?at={unix}", example: null,
+        desc: "卫星轨道轨迹点（页面内计算）。", params: "at Unix 秒", resp: "页面内 JSON。" },
+      { method: "GET", path: "/api/v1/orbit/ground-tracks?at={unix}", example: null,
+        desc: "卫星星下点轨迹（页面内计算）。", params: "at Unix 秒", resp: "页面内 JSON。" },
+    ],
+  },
+  {
+    name: "公开页已展示：有效星历 JSON",
+    note: "以下两组在公开 API 页 /api-docs 展示，此处一并列出便于总览。每星最新一条未过期星历；有效窗口 GPS/GAL/QZSS/NavIC 4 小时、BDS 2 小时、GLO 1 小时；不按健康标志过滤。",
+    endpoints: [
+      { method: "GET", path: "/valid/all.json", example: "/valid/all.json",
+        desc: "全部六系统有效星历，一次取全量。", params: "无参数",
+        resp: "JSON 文档，count 为有效颗数，items 为星历记录数组（Galileo F/NAV 副本在 secondary_items）。" },
+      { method: "GET", path: "/valid/{gps|bds|gal|glo|qzss|navic}.json", example: "/valid/bds.json",
+        desc: "按系统取有效星历；别名 glonass、irnss/irn/i、j。", params: "路径中系统名",
+        resp: "同全量文档结构，仅含该系统记录；未知系统 404。" },
+      { method: "GET", path: "/valid?download=1", example: "/valid?download=1",
+        desc: "下载全量有效星历 JSON 文件 valid_all.json，内容同 /valid/all.json。", params: "download=1",
+        resp: "JSON 附件下载。" },
+    ],
+  },
+  {
+    name: "公开页已展示：B4 星历加注帧",
+    note: "有效星历格式化为 B4 协议加注帧文本，一行一帧；仅 GPS、BDS、GLO、GAL 四系统。",
+    endpoints: [
+      { method: "GET", path: "/api/v1/b4", example: "/api/v1/b4?sys=BDS",
+        desc: "B4 加注帧，可按系统/卫星筛选；不带参数返回四系统全部。",
+        params: "sys=GPS|BDS|GLO|GAL；sv 卫星（如 C07）", resp: "纯文本，一行一帧（FF+长度+命令+JSON）。" },
+      { method: "GET", path: "/api/v1/b4_all", example: "/api/v1/b4_all",
+        desc: "四系统全部 B4 加注帧（同 /api/v1/b4 无参数）。", params: "sv 筛选单星", resp: "纯文本，一行一帧。" },
+      { method: "GET", path: "/api/v1/b4_gps · /api/v1/b4_bds · /api/v1/b4_glo · /api/v1/b4_gal", example: "/api/v1/b4_bds",
+        desc: "按系统取 B4 加注帧，各一个固定地址。", params: "sv 筛选单星", resp: "纯文本，一行一帧。" },
+    ],
+  },
+];
+
+function apisPage(nowUnix) {
+  const epRow = (ep) => `        <div class="api-ep">
+          <div class="source-url">
+            <span class="api-method${ep.method === "POST" ? " post" : ""}">${ep.method}</span>
+            <code>${escapeHtml(ep.path)}</code>
+            ${ep.example ? `<a href="${escapeHtml(ep.example)}" target="_blank" rel="noopener noreferrer">打开示例</a>
+            <button type="button" class="copy" data-copy="https://eph.bot-chat.eu.org${escapeHtml(ep.example)}">复制</button>` : ""}
+          </div>
+          <p>${escapeHtml(ep.desc)}</p>
+          <p>参数：${escapeHtml(ep.params)}</p>
+          <p>响应：${escapeHtml(ep.resp)}</p>
+        </div>`;
+  const sections = API_GROUPS.map((group) => `    <section class="glass sources apis">
+      <h2>${escapeHtml(group.name)}</h2>
+      <p>${escapeHtml(group.note)}</p>
+${group.endpoints.map(epRow).join("\n")}
+    </section>`).join("\n");
+  const body = `  <main class="dashboard">
+    <div class="heading">
+      <div><h1>API 接口</h1><p>北京时间 · ${beijingStamp(nowUnix)} · 全部接口总览（公开页只展示有效星历 JSON 与 B4 加注帧两组）</p></div>
+      <div class="tools"><a href="/admin">访问分析</a><a href="/admin/storage">存储管理</a><a href="/admin/sources">数据源</a><a class="refresh" href="/admin/apis">刷新</a></div>
+    </div>
+${sections}
+    <footer>接口本身免鉴权、支持跨域，数据每 18 分钟同步、响应缓存 60 秒；此处仅为文档总览，接口不做鉴权改动。错误响应为 JSON {"detail": "..."}：404 不存在，503 数据未生成或快照过期，501 手动同步不支持。</footer>
+  </main>
+  <script src="/static/admin-sources.js?v=20261229" defer></script>`;
+  return htmlResponse(adminShell("API 接口", false, body));
 }
 
 function sourcesPage(nowUnix) {
@@ -968,6 +1089,10 @@ async function handleAdminInner(request, env) {
 
   if (path === "/admin/sources" && request.method === "GET") {
     return sourcesPage(now);
+  }
+
+  if (path === "/admin/apis" && request.method === "GET") {
+    return apisPage(now);
   }
 
   if (path === "/admin/storage" && request.method === "GET") {
