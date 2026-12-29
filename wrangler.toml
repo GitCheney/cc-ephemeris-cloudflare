@@ -31,6 +31,8 @@ run_worker_first = [
   "/azEl",
   "/map",
   "/valid",
+  "/b4",
+  "/b4-app",
   "/valid/*",
   "/api/*",
   "/admin",
