@@ -3,8 +3,9 @@
 
 在 GitHub Actions 中每 15 分钟运行一次：
   1. 调用现有私有仓库 broadcast_ephemeris.sync.sync_once() 拉取 BKG 数据；
-  2. 用现有 valid/store 逻辑生成与 FastAPI 版同形状的 JSON 文档；
-  3. 写入 out/ 目录，并可通过 Cloudflare API 批量写入 Workers KV。
+  2. 补充拉取 NavIC 多源并集（见 sync_navic_supplement）；
+  3. 用现有 valid/store 逻辑生成与 FastAPI 版同形状的 JSON 文档；
+  4. 写入 out/ 目录，并可通过 Cloudflare API 批量写入 Workers KV。
 
 设计约束：
   - 本脚本不包含星历解析逻辑，解析代码仍在私有仓库，避免公开仓暴露源码；
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import gzip
 import json
 import os
 import sys
@@ -42,9 +44,120 @@ def _load_package(src: Path):
     if not (src / "broadcast_ephemeris").is_dir():
         raise SystemExit(f"找不到 broadcast_ephemeris 包: {src}")
     sys.path.insert(0, str(src))
-    from broadcast_ephemeris import store, sync, valid as valid_mod  # noqa: E402
+    from broadcast_ephemeris import rinex, store, sync  # noqa: E402
+    from broadcast_ephemeris import valid as valid_mod  # noqa: E402
 
-    return store, sync, valid_mod
+    return store, sync, valid_mod, rinex
+
+
+# ---------------------------------------------------------------------------
+# NavIC 多源补充
+#
+# 主同步 sync_once() 的 NavIC 只来自 BKG 日文件 BRDC00WRD_S（流式合并），
+# 收录稀疏且经常断档。实测（2026-12-29）同目录 BRDC00WRD_R（接收机文件
+# 合并）的 NavIC 记录约为 S 的 2–5 倍；单站小时文件 _IN.rnx.gz 在整点后
+# 1–4 分钟生成。这里在主同步后补充拉取以下来源的并集，只入库 I 系统：
+#   - BRDC00WRD_R / BRDC00WRD_S 日文件，当天 + 昨天（UTC 日期）；
+#   - CIBG00IDN / KRGG00ATF 最近 3 个完整小时的 _IN 小时文件。
+# 任一来源 404 或下载/解析失败只打印警告并跳过，不阻断主同步与快照上传。
+# 入库去重与取最新沿用 store/valid 现有逻辑（sv/epoch/iode/toe 判重，
+# valid 每星取最新一条），source 标为 IGS_daily 与现有 NavIC 口径一致。
+# ---------------------------------------------------------------------------
+
+BKG_BRDC_DAILY_TEMPLATE = (
+    "https://igs.bkg.bund.de/root_ftp/IGS/BRDC/{year}/{doy:03d}/"
+    "BRDC00WRD_{kind}_{year}{doy:03d}0000_01D_MN.rnx.gz")
+# 小时文件目录无年份层：IGS/nrt/{doy}/{hh}/，文件名含年份与年积日
+BKG_HOURLY_IN_TEMPLATE = (
+    "https://igs.bkg.bund.de/root_ftp/IGS/nrt/{doy:03d}/{hour:02d}/"
+    "{station}_R_{year}{doy:03d}{hour:02d}00_01H_IN.rnx.gz")
+NAVIC_HOURLY_STATIONS = ("CIBG00IDN", "KRGG00ATF")
+NAVIC_HOURLY_HOURS = 3
+# 历元合理性窗口：丢弃距今超过 48 小时或未来超过 1 小时的记录，
+# 防单站陈旧/未来历元污染有效判定
+NAVIC_EPOCH_MAX_AGE_SECONDS = 48 * 3600
+NAVIC_EPOCH_MAX_FUTURE_SECONDS = 3600
+
+
+def navic_source_urls(now: float) -> list[tuple[str, str]]:
+    """NavIC 补充来源 (标签, URL) 列表：日文件 R/S 当天+昨天 + 小时文件。"""
+    now_dt = datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
+    urls: list[tuple[str, str]] = []
+    for kind in ("R", "S"):
+        for days_ago in (0, 1):
+            day = now_dt.date() - datetime.timedelta(days=days_ago)
+            doy = day.timetuple().tm_yday
+            urls.append((
+                f"BRDC00WRD_{kind} {day.isoformat()}",
+                BKG_BRDC_DAILY_TEMPLATE.format(
+                    year=day.year, doy=doy, kind=kind),
+            ))
+    hour_start = now_dt.replace(minute=0, second=0, microsecond=0)
+    for hours_ago in range(1, NAVIC_HOURLY_HOURS + 1):
+        slot = hour_start - datetime.timedelta(hours=hours_ago)
+        doy = slot.timetuple().tm_yday
+        for station in NAVIC_HOURLY_STATIONS:
+            urls.append((
+                f"{station} {slot.strftime('%Y-%m-%d %H')}h",
+                BKG_HOURLY_IN_TEMPLATE.format(
+                    station=station, year=slot.year, doy=doy,
+                    hour=slot.hour),
+            ))
+    return urls
+
+
+def filter_navic_records(records: list[dict], now: float) -> list[dict]:
+    """只保留 I 系统且历元在合理窗口内的记录，并按入库判重键去重。"""
+    kept: dict[tuple, dict] = {}
+    for rec in records:
+        if rec.get("sys") != "NAVIC":
+            continue
+        epoch = rec.get("epoch_utc")
+        if epoch is None:
+            continue
+        if epoch < now - NAVIC_EPOCH_MAX_AGE_SECONDS:
+            continue
+        if epoch > now + NAVIC_EPOCH_MAX_FUTURE_SECONDS:
+            continue
+        key = (rec["sv"], epoch, rec.get("iode"), rec.get("toe"))
+        kept.setdefault(key, rec)
+    return list(kept.values())
+
+
+def sync_navic_supplement(store, rinex, conn, now: float | None = None,
+                          opener=urllib.request.urlopen) -> dict:
+    """拉取 NavIC 多源并集并入库。单源失败跳过，整体不抛异常。"""
+    now = time.time() if now is None else now
+    detail: dict = {"sources": {}, "records_parsed": 0,
+                    "records_inserted": 0, "records_kept": 0}
+    for label, url in navic_source_urls(now):
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "cc-ephemeris-service"})
+            with opener(req, timeout=60) as resp:
+                data = resp.read()
+            text = gzip.decompress(data).decode("utf-8", errors="ignore")
+            records = rinex.parse_rinex_text(text, only_systems={"NAVIC"})
+            kept = filter_navic_records(records, now)
+            for rec in kept:
+                rec["source"] = getattr(rinex, "SOURCE_DAILY", "IGS_daily")
+            inserted, _seen = store.insert_records(conn, kept, now=now)
+            detail["sources"][label] = {
+                "status": "ok", "records_parsed": len(records),
+                "records_kept": len(kept), "records_inserted": inserted,
+            }
+            detail["records_parsed"] += len(records)
+            detail["records_kept"] += len(kept)
+            detail["records_inserted"] += inserted
+        except Exception as exc:  # noqa: BLE001 404/网络/解析失败均跳过该源
+            detail["sources"][label] = {
+                "status": "skipped", "message": f"{type(exc).__name__}: {exc}",
+            }
+            print(f"[navic] 来源跳过 {label}: {exc}", file=sys.stderr)
+    print(f"[navic] 多源补充: 解析 {detail['records_parsed']} 条, "
+          f"保留 {detail['records_kept']} 条, "
+          f"新入库 {detail['records_inserted']} 条")
+    return detail
 
 
 def build_snapshot(store, valid_mod, conn, sync_result: dict) -> dict[str, dict]:
@@ -247,7 +360,7 @@ def main() -> int:
     os.environ.setdefault("EPH_DB_PATH", str((out / "ephemeris.db").resolve()))
     os.environ.setdefault("EPH_CACHE_DIR", str((out / "cache").resolve()))
 
-    store, sync, valid_mod = _load_package(Path(args.src))
+    store, sync, valid_mod, rinex = _load_package(Path(args.src))
     conn = store.connect()
     try:
         store.init_db(conn)
@@ -261,6 +374,16 @@ def main() -> int:
                 # 不上传空/旧快照覆盖 KV，保留上一份可用数据
                 print("[sync] 同步失败，本次不上传 KV", file=sys.stderr)
                 return 1
+            # NavIC 多源补充：失败只警告跳过，不影响主同步结果
+            navic_detail = sync_navic_supplement(store, rinex, conn)
+            sync_result.setdefault("sources", {})["navic_supplement"] = \
+                navic_detail
+            if sync_result.get("records_parsed") is not None:
+                sync_result["records_parsed"] += \
+                    navic_detail["records_parsed"]
+            if sync_result.get("records_inserted") is not None:
+                sync_result["records_inserted"] += \
+                    navic_detail["records_inserted"]
         docs = build_snapshot(store, valid_mod, conn, sync_result)
     finally:
         conn.close()
