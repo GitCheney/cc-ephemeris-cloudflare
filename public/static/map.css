@@ -191,15 +191,16 @@ html { scrollbar-gutter: stable; }
   line-height: 1.5;
   color: var(--muted);
 }
+/* 选中卫星字段区: 6 个字段每行两个, 共 3 行 */
 .map-facts {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px 12px;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 6px;
   margin: 0;
-  font-size: 13px;
+  font-size: 12.5px;
 }
-.map-facts dt { color: var(--muted); }
-.map-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.map-facts dt { color: var(--muted); white-space: nowrap; }
+.map-facts dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .map-detail-btn {
   margin-top: 12px;
