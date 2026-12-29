@@ -71,4 +71,16 @@ for (const kw of ["目录", "自检", "组帧", "解析"]) ok(js.includes(kw), `
 for (const f of ["app.js", "app.css", "example-control-platform-flow.svg", "example-portable-625-flow.svg"])
   ok(existsSync(pub(`/static/b4/assets/${f}`)), `B4 资源存在 ${f}`);
 
+// robots.txt: Worker 直接返回 (绕开 Cloudflare 托管规则覆盖静态文件)
+res = await get("/robots.txt");
+const robots = await res.text();
+ok(res.status === 200, "/robots.txt 200");
+ok((res.headers.get("content-type") || "").includes("text/plain"), "/robots.txt text/plain");
+ok(robots === readFileSync(pub("/robots.txt"), "utf8"), "/robots.txt 与静态文件内容一致");
+ok(robots.includes("Sitemap: https://eph.bot-chat.eu.org/sitemap.xml"), "/robots.txt 含 Sitemap 行");
+for (const d of ["Disallow: /admin\n", "Disallow: /admin/", "Disallow: /api/"])
+  ok(robots.includes(d), `/robots.txt 含 ${d.trim()}`);
+ok(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").includes('"/robots.txt"'),
+  "wrangler.toml run_worker_first 含 /robots.txt");
+
 console.log(`\n${n} assertions passed`);
