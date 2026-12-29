@@ -467,7 +467,7 @@ async function initGlobe() {
     hideTip();
     host.setPointerCapture(ev.pointerId);
     pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-    drag = { x: ev.clientX, y: ev.clientY, yaw: view.yaw, pitch: view.pitch, moved: 0, time: performance.now() };
+    drag = { x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY, yaw: view.yaw, pitch: view.pitch, moved: 0, time: performance.now() };
     view.vel = 0;
     tween = null;
     if (pointers.size === 2) {
@@ -486,12 +486,15 @@ async function initGlobe() {
       return;
     }
     if (drag) {
-      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
-      drag.moved += Math.abs(dx) + Math.abs(dy);
-      view.yaw = drag.yaw + dx * 0.0058;
-      view.pitch = clamp(drag.pitch + dy * 0.0048, -1.45, 1.45);
+      // 角度按拖拽起点的累计位移算; 增量只用于 moved 阈值与松手惯性。
+      // 旧写法拿单次事件增量叠加起点角度, 每帧都被重置回起点附近:
+      // yaw 靠松手惯性看起来能转, pitch 无惯性, 上下拖等于没动。
+      const stepX = ev.clientX - drag.x, stepY = ev.clientY - drag.y;
+      drag.moved += Math.abs(stepX) + Math.abs(stepY);
+      view.yaw = drag.yaw + (ev.clientX - drag.x0) * 0.0058;
+      view.pitch = clamp(drag.pitch + (ev.clientY - drag.y0) * 0.0048, -1.396, 1.396);   // ±80°, 防翻转
       drag.x = ev.clientX; drag.y = ev.clientY;
-      view.vel = dx * 0.0058;
+      view.vel = stepX * 0.0058;
       idle = 0;
     } else {
       hitTest(ev);
