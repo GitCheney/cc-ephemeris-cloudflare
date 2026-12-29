@@ -84,23 +84,29 @@ for (const d of ["Disallow: /admin\n", "Disallow: /admin/", "Disallow: /api/"])
 ok(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").includes('"/robots.txt"'),
   "wrangler.toml run_worker_first 含 /robots.txt");
 
-// API 接口页: 文档内容、复制按钮、SEO 与 sitemap
+// API 接口页: 公开页只留有效星历 JSON 与 B4 加注帧两组
 res = await get("/api-docs");
 const apiHtml = await res.text();
 ok(res.status === 200, "/api-docs 200");
-for (const ep of ["/api/v1/health", "/api/v1/stats", "/api/v1/systems", "/api/v1/sync/status",
-  "/valid/all.json", "/api/v1/ephemeris", "/api/v1/ephemeris/{sv}", "/api/v1/export.json",
-  "/api/v1/rinex/nav", "/api/v1/b4", "/api/v1/b4_all", "/api/v1/b4_bds",
-  "/api/v1/orbit/positions", "/api/v1/skyplot"])
-  ok(apiHtml.includes(ep), `API 页含接口 ${ep}`);
-ok(apiHtml.includes("仅本站页面可用") && apiHtml.includes("返回 404"), "API 页注明 shim 接口仅页面内可用");
-ok((apiHtml.match(/data-copy=/g) || []).length >= 10, "API 页路径可一键复制");
+for (const ep of ["/valid/all.json", "/valid/{gps|bds|gal|glo|qzss|navic}.json", "/valid?download=1",
+  "/api/v1/b4", "/api/v1/b4_all", "/api/v1/b4_bds"])
+  ok(apiHtml.includes(ep), `公开 API 页含接口 ${ep}`);
+for (const ep of ["/api/v1/health", "/api/v1/stats", "/api/v1/systems", "/api/v1/sync",
+  "/api/v1/ephemeris", "/api/v1/export.json", "/api/v1/rinex/nav",
+  "/api/v1/orbit/positions", "/api/v1/skyplot", "服务状态", "星历查询与导出", "页面内计算"])
+  ok(!apiHtml.includes(ep), `公开 API 页不含 ${ep} (已移后台)`);
+ok((apiHtml.match(/data-copy=/g) || []).length >= 6, "公开 API 页路径可一键复制");
 ok(apiHtml.includes('aria-current="page"') && apiHtml.includes('href="/api-docs"'), "API 页导航高亮当前页");
 ok(apiHtml.includes('rel="canonical" href="https://eph.bot-chat.eu.org/api-docs"'), "API 页 canonical");
 ok(apiHtml.includes('property="og:title"') && apiHtml.includes('name="description"'), "API 页 description/OG");
+ok(!apiHtml.match(/name="description" content="[^"]*(RINEX|历元历史|服务状态)/), "API 页 description 只提公开两组");
 ok(readFileSync(pub("/sitemap.xml"), "utf8").includes("https://eph.bot-chat.eu.org/api-docs"),
   "sitemap 含 /api-docs");
 ok(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").includes('"/api-docs"'),
   "wrangler.toml run_worker_first 含 /api-docs");
+
+// 后台 API 接口页: 未登录跳转 (登录后内容见 sources.test.mjs)
+res = await get("/admin/apis");
+ok(res.status === 303 && res.headers.get("location") === "/admin/login", "未登录 /admin/apis 303 跳登录");
 
 console.log(`\n${n} assertions passed`);
