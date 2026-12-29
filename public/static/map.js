@@ -62,7 +62,9 @@ function resize() {
     // 高度上限按图面在文档里的真实位置推算 (top 要加 scrollY, 否则滚动后 top 变负,
     // 图变大 -> 页面又变高 -> 反复抖), 留 26px 给页底留白
     const top = stage.getBoundingClientRect().top + window.scrollY;
-    const capByHeight = (window.innerHeight - top - padY - barH - 26) * 2;
+    // 画布高度增加约 28%: 高度上限放宽 1.28 倍, 宽度随之放大, 仍保持 2:1
+    // 等经纬比例不变形; 页面相应变高可滚动。手机端宽度先到顶, 不受影响。
+    const capByHeight = (window.innerHeight - top - padY - barH - 26) * 2 * 1.28;
     w = Math.min(stage.clientWidth - padX, capByHeight);
   }
   w = Math.max(320, Math.floor(w));

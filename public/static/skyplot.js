@@ -86,7 +86,8 @@ function resize() {
     // 滚动后仍用文档坐标, 否则 top 变负 -> 图变大 -> 又触发布局, 会来回跳。
     const gap = parseFloat(cs.rowGap) || 0;   // 顶栏与画布之间那 8px
     const top = stage.getBoundingClientRect().top + window.scrollY;
-    const capByHeight = Math.max(320, window.innerHeight - top - padY - barH - gap - 26);
+    // 与卫星地图一致放宽高度上限约 28%, 方形画布同步放大, 上限仍 760
+    const capByHeight = Math.max(320, (window.innerHeight - top - padY - barH - gap - 26) * 1.28);
     size = Math.min(stage.clientWidth - padX, 760, capByHeight);
   }
   size = Math.max(300, Math.floor(size));
