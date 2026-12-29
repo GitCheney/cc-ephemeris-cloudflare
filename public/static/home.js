@@ -65,8 +65,12 @@ async function loadTiles() {
     $('tile-date').textContent = received.slice(0, 10) + ' · 北京时间';
 
     const up = $('uptime');
-    up.textContent = Math.floor(h.uptime_seconds / 3600) + 'h '
-      + Math.floor((h.uptime_seconds % 3600) / 60) + 'm';
+    const upSec = Math.max(0, h.uptime_seconds || 0);
+    const upDays = Math.floor(upSec / 86400);
+    up.textContent = upDays >= 1
+      ? upDays + 'd ' + Math.floor((upSec % 86400) / 3600) + 'h'
+      : Math.floor(upSec / 3600) + 'h '
+        + Math.floor((upSec % 3600) / 60) + 'm';
 
     // 下次同步时刻: health 与 stats 都给了一份, 缺一个还能用另一个兜底
     state.nextSyncAt = (h.sync && h.sync.next_sync_at) || (s.sync && s.sync.next_sync_at) || null;
