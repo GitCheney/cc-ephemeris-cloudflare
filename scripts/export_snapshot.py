@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """CC广播星历服务 Cloudflare + GitHub 方案：快照导出与 KV 上传。
 
-在 GitHub Actions 中每 15 分钟运行一次：
+在 GitHub Actions 中每 18 分钟运行一次：
   1. 调用现有私有仓库 broadcast_ephemeris.sync.sync_once() 拉取 BKG 数据；
   2. 补充拉取 NavIC 多源并集（见 sync_navic_supplement）；
   3. 用现有 valid/store 逻辑生成与 FastAPI 版同形状的 JSON 文档；
