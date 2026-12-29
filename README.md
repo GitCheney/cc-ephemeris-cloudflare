@@ -16,7 +16,7 @@ CC广播星历服务提供 GPS、北斗（BDS）、Galileo、GLONASS、QZSS、Na
 
 ## 数据说明
 
-数据源为 BKG 发布的实时广播星历文件 `brdc_last.rnx.Z`，NavIC 星历由 BKG 日文件 `BRDC00WRD_S` 补充。每 15 分钟同步一次。
+数据源为 BKG 发布的实时广播星历文件 `brdc_last.rnx.Z`。NavIC 星历由 BKG 多个来源并集补充：日文件 `BRDC00WRD_R` 与 `BRDC00WRD_S`（当天与昨天），以及 CIBG、KRGG 两站最近 3 个小时的 NavIC 小时文件；仅取其中 NavIC 记录，历元距今超过 48 小时或超前 1 小时以上的记录不入库。每 15 分钟同步一次。
 
 有效星历判定规则：每颗卫星取最新一条星历，按星历年龄判定是否过期，不按健康标志位过滤。各系统过期阈值如下：
 
