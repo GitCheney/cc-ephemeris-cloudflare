@@ -25,6 +25,11 @@ const SYSTEM_ALIAS = {
   i: "NAVIC",
 };
 
+// 服务上线时刻: 2026-12-26 20:35 北京时间 (UTC+8), eph.bot-chat.eu.org
+// 切换到 Cloudflare Worker 的时间。Worker 无常驻进程, uptime_seconds
+// 以此为起点计算服务已运行时长 (不要用快照年龄, 每轮同步会清零)。
+const SERVICE_START_UNIX = 1798288500; // 2026-12-26T12:35:00Z
+
 // 原版页面路由 -> assets 文件 (/azEl 为星空图别名, 与 main.py 一致)
 const PAGE_FILES = {
   "/": "/index.html",
@@ -621,7 +626,7 @@ async function handleRequest(request, env) {
           ...health,
           status,
           snapshot_age_seconds: age,
-          uptime_seconds: age,
+          uptime_seconds: Math.max(0, nowUnix - SERVICE_START_UNIX),
           sync: syncMeta(nowUnix),
           boot_sync: { state: "done" },
           mqtt: { enabled: false, connected: false, broker: null, topic: null },
