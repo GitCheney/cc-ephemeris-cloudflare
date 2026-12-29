@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GNSS 广播星历 API 接口文档｜GPS、北斗、Galileo 星历 JSON 与 RINEX - CC广播星历服务</title>
+<meta name="description" content="CC广播星历服务 API 接口文档：免费免鉴权获取 GPS、北斗BDS、Galileo、GLONASS、QZSS 与 NavIC 广播星历，提供有效星历 JSON、星历列表与历元历史、RINEX 导航文件导出、B4 加注帧和服务状态接口，数据每 18 分钟更新，支持跨域调用。">
+<meta name="keywords" content="GNSS API,广播星历 API,星历接口,GPS星历下载,北斗星历,Galileo星历,RINEX下载,JSON接口,AGNSS">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://eph.bot-chat.eu.org/api-docs">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CC广播星历服务">
+<meta property="og:title" content="GNSS 广播星历 API 接口文档｜GPS、北斗、Galileo 星历 JSON 与 RINEX - CC广播星历服务">
+<meta property="og:description" content="免费免鉴权 GNSS 广播星历 API：有效星历 JSON、历元历史、RINEX 导出、B4 加注帧与服务状态接口，覆盖 GPS、北斗、Galileo、GLONASS、QZSS、NavIC，数据每 18 分钟更新。">
+<meta property="og:url" content="https://eph.bot-chat.eu.org/api-docs">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="GNSS 广播星历 API 接口文档 - CC广播星历服务">
+<meta name="twitter:description" content="免费免鉴权 GNSS 广播星历 API：有效星历 JSON、历元历史、RINEX 导出、B4 加注帧与服务状态接口，数据每 18 分钟更新。">
+<script src="/static/theme.js?v=202612180045"></script>
+<script src="/static/cf-shim.js?v=20261228cf4"></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css?v=20261227">
+<link rel="stylesheet" href="/static/optics.css?v=20261228b">
+<style>
+.api-intro p { color: var(--muted); font-size: 13px; margin-top: 6px; overflow-wrap: anywhere; }
+.api-intro code, .api-ep code, .api-note code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+.api-group { padding: 20px clamp(16px, 2.5vw, 28px); min-width: 0; }
+.api-group > h2 { margin-bottom: 4px; }
+.api-group > .card-note { margin-bottom: 8px; }
+.api-ep { padding: 14px 0; border-top: 1px solid var(--line); min-width: 0; }
+.api-ep:first-of-type { border-top: 0; }
+.api-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.api-method { flex: none; font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; color: #166534; background: rgba(34,197,94,.14); border: 1px solid rgba(34,197,94,.4); }
+.api-method.post { color: #92400e; background: rgba(245,158,11,.14); border-color: rgba(245,158,11,.45); }
+.api-path { font-weight: 650; overflow-wrap: anywhere; word-break: break-all; min-width: 0; }
+.api-actions { margin-left: auto; display: flex; gap: 6px; flex: none; }
+.api-actions .btn-ghost { min-height: 30px; padding: 4px 10px; font-size: 12px; }
+.api-desc { color: var(--muted); font-size: 13px; margin-top: 6px; overflow-wrap: anywhere; }
+.api-params { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 8px 0 0; font-size: 12.5px; }
+.api-params dt { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--blue); overflow-wrap: anywhere; }
+.api-params dd { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.api-resp { font-size: 12.5px; color: var(--muted); margin-top: 8px; overflow-wrap: anywhere; }
+.api-resp strong { color: inherit; }
+.api-note { padding: 16px clamp(16px, 2.5vw, 28px); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.api-note li { margin: 4px 0; }
+.api-note ul { margin: 6px 0 0; padding-left: 18px; }
+[data-theme="dark"] .api-method { color: #86efac; }
+[data-theme="dark"] .api-method.post { color: #fcd34d; }
+@media (max-width: 560px) {
+  .api-params { grid-template-columns: 1fr; gap: 1px 0; }
+  .api-params dd { margin-bottom: 5px; }
+  .api-actions { margin-left: 0; }
+}
+</style>
+</head>
+<body class="api-page">
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="4" ry="10" transform="rotate(50 12 12)"/><circle cx="18" cy="6" r="1.7" fill="currentColor" stroke="none"/></svg></span><span class="brand-text">CC广播星历服务<small>GNSS EPHEMERIS</small></span></a>
+    <nav aria-label="主导航">
+      <div class="nav-group"><span class="nav-caption">星历服务</span>
+        <a class="nav-link" href="/"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>总览</a>
+        <a class="nav-link" href="/valid"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 9v11m4-7h5m-5 3h5"/></svg>有效星历</a>
+      </div>
+      <div class="nav-group"><span class="nav-caption">卫星观测</span>
+        <a class="nav-link" href="/skyplot"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></svg>星空图</a>
+        <a class="nav-link" href="/map"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></svg>卫星地图</a>
+        <a class="nav-link" href="/orbit"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18m-16-5h14m-14 10h14"/></svg>三维地球</a>
+      </div>
+      <div class="nav-group" data-b4-nav><span class="nav-caption">协议工具</span>
+        <a class="nav-link" href="/b4"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6 3 12l5 6M16 6l5 6-5 6"/></svg>B4 协议</a>
+      </div>
+      <div class="nav-group"><span class="nav-caption">开发者</span>
+        <a class="nav-link" href="/api-docs" aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H7a4 4 0 0 0 0 8h2m6-8h2a4 4 0 0 1 0 8h-2M8 11h8"/></svg>API 接口</a>
+      </div>
+    </nav>
+    <div class="sidebar-foot"><div class="station"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16M8 17l4-13 4 13M7 10a6 6 0 0 1 0-5m10 5a6 6 0 0 0 0-5m-5 12v4"/></svg><div><strong>IGS 网络</strong><small>广播星历数据源</small></div></div></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div class="crumb">工作台<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><strong>API 接口</strong></div>
+      <div class="top-tools">
+        <a class="btn-ghost admin-link" href="/admin">后台管理</a>
+        <button class="theme-toggle" type="button" aria-label="切换深浅色" data-theme-toggle><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z"/></svg></button>
+      </div>
+    </header>
+    <main class="content">
+      <section class="api-intro">
+        <p class="kicker">DEVELOPER / API</p>
+        <h1>API 接口</h1>
+        <p>基础地址 <code>https://eph.bot-chat.eu.org</code>，全部接口免鉴权、支持跨域（CORS <code>*</code>），数据每 18 分钟同步更新，响应缓存 60 秒。点「打开」可直接查看示例响应，点「复制」复制完整接口地址。</p>
+      </section>
+
+      <section class="glass api-group" aria-label="服务状态">
+        <h2>服务状态</h2>
+        <p class="card-note">健康检查、统计与同步状态。</p>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/health</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/health" target="_blank" rel="noopener">打开</a><button type="button" class="btn-ghost" data-copy="/api/v1/health">复制</button></span></div>
+          <p class="api-desc">服务健康状态：有效星历数量、快照年龄、服务运行时长与下次同步时间。快照超过 1 小时未更新时返回 <code>degraded</code> 与 HTTP 503。</p>
+          <p class="api-resp"><strong>响应：</strong>JSON，含 <code>status</code>、<code>valid_count</code>、<code>snapshot_age_seconds</code>、<code>uptime_seconds</code>、<code>sync</code> 等字段。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/stats</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/stats" target="_blank" rel="noopener">打开</a><button type="button" class="btn-ghost" data-copy="/api/v1/stats">复制</button></span></div>
+          <p class="api-desc">星历统计：各系统记录数、最近 24 小时逐小时接收量等。</p>
+          <p class="api-resp"><strong>响应：</strong>JSON，含 <code>hourly_last_24h</code> 24 个小时桶与 <code>sync</code> 同步信息。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/systems</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/systems" target="_blank" rel="noopener">打开</a><button type="button" class="btn-ghost" data-copy="/api/v1/systems">复制</button></span></div>
+          <p class="api-desc">系统清单：GPS、BDS、GAL、GLO、QZSS、NAVIC 各系统卫星与有效星历数量。</p>
+          <p class="api-resp"><strong>响应：</strong>JSON 系统列表。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/sync/status</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/sync/status" target="_blank" rel="noopener">打开</a><button type="button" class="btn-ghost" data-copy="/api/v1/sync/status">复制</button></span></div>
+          <p class="api-desc">同步状态：上次同步时间、快照年龄、有效星历数量、同步间隔与下次同步时间。</p>
+          <p class="api-resp"><strong>响应：</strong>JSON，含 <code>status</code>、<code>last_sync_at</code>、<code>interval_minutes</code>（18）、<code>next_sync_at</code>。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method post">POST</span><code class="api-path">/api/v1/sync</code>
+            <span class="api-actions"><button type="button" class="btn-ghost" data-copy="/api/v1/sync">复制</button></span></div>
+          <p class="api-desc">手动同步入口：本服务由定时任务每 18 分钟自动同步，不支持手动触发，固定返回 HTTP 501。</p>
+          <p class="api-resp"><strong>响应：</strong>JSON 错误说明（501）。</p>
+        </article>
+      </section>
+
+      <section class="glass api-group" aria-label="有效星历 JSON">
+        <h2>有效星历 JSON</h2>
+        <p class="card-note">每颗卫星最新一条未过期星历。有效窗口：GPS/GAL/QZSS/NavIC 4 小时、BDS 2 小时、GLO 1 小时；不按健康标志过滤，<code>health</code> 原始值随记录返回，使用方自行过滤。Galileo F/NAV 副本在 <code>secondary_items</code> 中。</p>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/valid/all.json</code>
+            <span class="api-actions"><a class="btn-ghost" href="/valid/all.json" target="_blank" rel="noopener">打开</a><button type="button" class="btn-ghost" data-copy="/valid/all.json">复制</button></span></div>
+          <p class="api-desc">全部六系统有效星历，一次取全量，适合 AGNSS 注入与自动化接入。</p>
+          <p class="api-resp"><strong>响应：</strong>JSON 文档，<code>count</code> 为有效颗数，<code>items</code> 为星历记录数组（含 <code>sv</code>、<code>sys</code>、<code>epoch_utc</code>、<code>age_seconds</code>、<code>health</code>、<code>params</code> 轨道参数等）。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/valid/{gps|bds|gal|glo|qzss|navic}.json</code>
+            <span class="api-actions"><a class="btn-ghost" href="/valid/bds.json" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/valid/bds.json">复制示例</button></span></div>
+          <p class="api-desc">按系统取有效星历，如 <code>/valid/gps.json</code>、<code>/valid/bds.json</code>、<code>/valid/gal.json</code>、<code>/valid/glo.json</code>、<code>/valid/qzss.json</code>、<code>/valid/navic.json</code>。别名：<code>glonass</code>、<code>irnss</code>/<code>irn</code>/<code>i</code>、<code>j</code>。</p>
+          <p class="api-resp"><strong>响应：</strong>同全量文档结构，仅含该系统记录；未知系统返回 404。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/valid?download=1</code>
+            <span class="api-actions"><a class="btn-ghost" href="/valid?download=1">下载</a><button type="button" class="btn-ghost" data-copy="/valid?download=1">复制</button></span></div>
+          <p class="api-desc">下载全量有效星历 JSON 文件（<code>valid_all.json</code>），内容同 <code>/valid/all.json</code>。</p>
+          <p class="api-resp"><strong>响应：</strong>JSON 附件下载。</p>
+        </article>
+      </section>
+
+      <section class="glass api-group" aria-label="星历查询与导出">
+        <h2>星历查询与导出</h2>
+        <p class="card-note">时间参数 <code>from</code>/<code>to</code> 支持 Unix 秒或 ISO 时间字符串；<code>sys</code> 取 GPS/BDS/GAL/GLO/QZSS/NAVIC。</p>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/ephemeris</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/ephemeris?sys=BDS&amp;limit=5" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/ephemeris?sys=BDS&amp;limit=5">复制示例</button></span></div>
+          <p class="api-desc">星历列表：每星最新一条有效星历，可按系统、卫星、历元范围筛选并分页。</p>
+          <dl class="api-params">
+            <dt>sys</dt><dd>系统筛选，如 <code>BDS</code></dd>
+            <dt>sv</dt><dd>卫星编号，如 <code>C07</code>、<code>G12</code></dd>
+            <dt>from / to</dt><dd>历元时间范围（Unix 秒或 ISO 时间）</dd>
+            <dt>limit / offset</dt><dd>分页，limit 默认 100、最大 1000</dd>
+            <dt>sort / order</dt><dd><code>sort=epoch</code> 按历元排序（默认按接收时间）；<code>order=asc|desc</code></dd>
+            <dt>eph_type</dt><dd>星历类型筛选，如 Galileo <code>INAV</code>/<code>FNAV</code></dd>
+            <dt>include_secondary</dt><dd><code>1</code> 时包含 Galileo F/NAV 副本（默认不含）</dd>
+            <dt>orbit</dt><dd>轨道类型筛选：<code>GEO</code>/<code>IGSO</code>/<code>MEO</code></dd>
+          </dl>
+          <p class="api-resp"><strong>响应：</strong>JSON，含 <code>total</code>、<code>limit</code>、<code>offset</code>、<code>has_more</code>、<code>items</code>。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/ephemeris/{sv}</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/ephemeris/C07?limit=5" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/ephemeris/C07?limit=5">复制示例</button></span></div>
+          <p class="api-desc">单星详情与历元历史：近 30 天历元记录，默认历元倒序，单次最多 200 条。如 <code>/api/v1/ephemeris/C07</code>、<code>/api/v1/ephemeris/G12</code>。</p>
+          <dl class="api-params">
+            <dt>limit / offset</dt><dd>分页，limit 默认 100、最大 200</dd>
+            <dt>sort / order</dt><dd><code>sort=epoch</code> 按历元排序；<code>order=asc|desc</code>（默认 desc）</dd>
+            <dt>eph_type</dt><dd>星历类型筛选，如 <code>INAV</code>/<code>FNAV</code></dd>
+            <dt>include_secondary</dt><dd><code>1</code> 时包含 Galileo F/NAV 历史（默认不含）</dd>
+          </dl>
+          <p class="api-resp"><strong>响应：</strong>JSON，含 <code>total</code>、<code>has_more</code>、<code>position_at</code>、<code>items</code>；未知卫星返回 404。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/export.json</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/export.json?sys=GPS" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/export.json?sys=GPS">复制示例</button></span></div>
+          <p class="api-desc">JSON 导出：按系统/卫星/历元范围导出当前有效星历；<code>valid=1</code> 时返回有效星历文档结构。</p>
+          <dl class="api-params">
+            <dt>sys / sv</dt><dd>系统 / 卫星筛选</dd>
+            <dt>from / to</dt><dd>历元时间范围（Unix 秒或 ISO 时间）</dd>
+            <dt>valid</dt><dd><code>1</code> 返回有效星历文档（含 F/NAV 副本）；缺省为导出记录列表</dd>
+          </dl>
+          <p class="api-resp"><strong>响应：</strong>JSON，含 <code>generated_at</code>、<code>filter</code>、<code>count</code>、<code>items</code>。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/rinex/nav</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/rinex/nav?sys=BDS">下载示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/rinex/nav?sys=BDS">复制示例</button></span></div>
+          <p class="api-desc">RINEX 3.04 导航文件导出（<code>brdc_last.rnx</code>），含 Galileo I/NAV 与 F/NAV 双份记录，可直接供 RTKLIB 等软件使用。</p>
+          <dl class="api-params">
+            <dt>sys / sv</dt><dd>系统 / 卫星筛选</dd>
+            <dt>from / to</dt><dd>历元时间范围（Unix 秒或 ISO 时间）</dd>
+          </dl>
+          <p class="api-resp"><strong>响应：</strong>纯文本 RINEX NAV 文件下载。</p>
+        </article>
+      </section>
+
+      <section class="glass api-group" aria-label="B4 星历加注帧">
+        <h2>B4 星历加注帧</h2>
+        <p class="card-note">把有效星历格式化为 B4 协议加注帧文本（GPS/BDS/GAL 为 606/626 命令，GLONASS 为 607 命令），一行一帧。仅覆盖 GPS、BDS、GLO、GAL 四系统。</p>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/b4</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/b4?sys=BDS" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/b4?sys=BDS">复制示例</button></span></div>
+          <p class="api-desc">B4 加注帧，可按系统/卫星筛选；不带参数返回四系统全部。</p>
+          <dl class="api-params">
+            <dt>sys</dt><dd>系统筛选：GPS/BDS/GLO/GAL</dd>
+            <dt>sv</dt><dd>卫星编号，如 <code>C07</code></dd>
+          </dl>
+          <p class="api-resp"><strong>响应：</strong>纯文本，一行一帧（<code>FF+长度+命令+JSON</code>）。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/b4_all</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/b4_all" target="_blank" rel="noopener">打开</a><button type="button" class="btn-ghost" data-copy="/api/v1/b4_all">复制</button></span></div>
+          <p class="api-desc">四系统全部 B4 加注帧（同 <code>/api/v1/b4</code> 无参数）。支持 <code>sv</code> 筛选单星。</p>
+          <p class="api-resp"><strong>响应：</strong>纯文本，一行一帧。</p>
+        </article>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/b4_gps · /api/v1/b4_bds · /api/v1/b4_glo · /api/v1/b4_gal</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/b4_bds" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/b4_bds">复制示例</button></span></div>
+          <p class="api-desc">按系统取 B4 加注帧：GPS、北斗、GLONASS、Galileo 各一个固定地址。支持 <code>sv</code> 筛选单星。</p>
+          <p class="api-resp"><strong>响应：</strong>纯文本，一行一帧。</p>
+        </article>
+      </section>
+
+      <section class="glass api-group" aria-label="页面内计算接口">
+        <h2>页面内计算接口（仅本站页面可用）</h2>
+        <p class="card-note">以下接口由本站页面在浏览器端本地计算（轨道推算），<strong>直达 URL 访问返回 404</strong>，不能作为公开 API 调用；需要卫星位置请用有效星历 JSON 自行推算，或使用星空图/卫星地图/三维地球页面。</p>
+
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/orbit/positions?at={unix}</code></div>
+          <p class="api-desc">全部有效卫星在指定时刻的位置（页面内计算）。</p>
+        </article>
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/skyplot?lat=&amp;lon=&amp;alt=&amp;min_el=&amp;max_el=&amp;at=&amp;sys=</code></div>
+          <p class="api-desc">指定地点/时刻的可见卫星方位角、高度角（页面内计算）。</p>
+        </article>
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/orbit/tracks?at={unix}</code></div>
+          <p class="api-desc">卫星轨道轨迹点（页面内计算）。</p>
+        </article>
+        <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/orbit/ground-tracks?at={unix}</code></div>
+          <p class="api-desc">卫星星下点轨迹（页面内计算）。</p>
+        </article>
+      </section>
+
+      <section class="glass api-note" aria-label="使用说明">
+        <h2>使用说明</h2>
+        <ul>
+          <li>数据来源 IGS 网络广播星历，每 18 分钟同步一次；响应缓存 60 秒，建议调用间隔不小于 1 分钟，取全量优先用 <code>/valid/all.json</code>。</li>
+          <li>有效星历只按历元时效判定，不去除健康标志非 0 的记录；<code>health</code> 为原始标志值，定位使用前请自行过滤。</li>
+          <li>错误响应为 JSON <code>{"detail": "..."}</code>：404 路径或卫星不存在，503 数据尚未生成或快照过期，501 手动同步不支持。</li>
+          <li>历元历史保留近 30 天；星历列表与导出只含每星最新一条有效星历。</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+<script>
+document.querySelectorAll("[data-copy]").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    var url = location.origin + btn.getAttribute("data-copy");
+    var done = function () {
+      var old = btn.textContent;
+      btn.textContent = "已复制";
+      setTimeout(function () { btn.textContent = old; }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(done, function () { fallback(); });
+    } else fallback();
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = url;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) { /* 复制失败时保持原样 */ }
+      ta.remove();
+    }
+  });
+});
+</script>
+</body>
+</html>
