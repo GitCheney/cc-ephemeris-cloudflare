@@ -5,7 +5,7 @@
  *
  * 用事件委托: 这些列表都是 innerHTML 重建的, 逐个挂监听会在刷新后失效。
  */
-import { initDetailDialog, openDetail } from './eph-detail.js?v=202612061315';
+import { initDetailDialog, openDetail } from './eph-detail.js?v=20261229f';
 
 initDetailDialog();
 

@@ -464,7 +464,7 @@ function renderPosition() {
   }
 
   el.title = '按当前选中历元的广播星历外推到此刻 · 高为相对 WGS84 椭球面 · '
-    + '地心距为卫星到地心的距离 · GLONASS 为二次外推, 仅在历元附近可用';
+    + '地心距为卫星到地心的距离';
 }
 
 function renderParams() {

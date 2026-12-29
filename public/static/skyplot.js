@@ -7,7 +7,7 @@
  * 说明: 画布用 devicePixelRatio 放大绘制, 避免高分屏发虚; 尺寸跟随容器,
  * 不写死 640。图例即筛选器 (点击只看该星座), 省掉一个和下拉重复的控件。
  */
-import { openDetail } from './eph-detail.js?v=202612061315';
+import { openDetail } from './eph-detail.js?v=20261229f';
 
 const COLORS = {
   GPS: '#58a6ff', BDS: '#f778ba', GAL: '#3fb950',

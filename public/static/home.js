@@ -9,7 +9,7 @@
 import {
   API, $, num, fmtBeijing, fmtIso, SYSTEM_NAMES,
   initDetailDialog, openDetail,
-} from './eph-detail.js?v=202612180010';
+} from './eph-detail.js?v=20261229f';
 
 const PAGE_SIZE = 50;
 
