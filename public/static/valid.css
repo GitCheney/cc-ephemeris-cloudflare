@@ -3,56 +3,33 @@
  * 列与列顺序和原来的表完全一致(卫星/PRN/历元/龄期/周内秒/IODE/数据源/接收),
  * 只做视觉整理: 去掉卡片外框、表头吸顶、行距放宽、细分隔线、悬停高亮。
  *
- * 宽度够时(且同组日期一致)自动转两栏: 右栏由 valid.js 克隆表头后把后半段行搬
- * 过去, 两栏时收紧行距并隐去日期前缀, 让 8 列仍能排下。
+ * 每个系统内部宽度够时自动转两栏: 右栏由 valid.js 克隆表头后把后半段行搬
+ * 过去(与日期是否一致无关, 跨午夜也拆), 两栏时收紧行距、隐去年份保留月-日。
  */
 
-/* ---------- 系统区块两列并排 ----------
- * 内容区够宽时各系统(GPS/BDS、Galileo/GLONASS、QZSS/NavIC)两列并排,
- * 表格紧凑适配半宽; 窄屏/手机单列。用容器查询按内容区实际宽度判断,
- * 侧边栏隐藏后内容变宽也能跟上。顶部统计与按钮在 #valid-main 之外, 不受影响。 */
-.content { container-type: inline-size; }
-#valid-main {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
+/* ---------- 每个系统内部两栏 ----------
+ * 系统区块整宽单列; 宽屏时每个系统内部表格拆左右两栏(由 valid.js 搬行,
+ * 表头各一份), 窄屏单栏。两栏时表格固定布局紧凑适配半宽, 无横向滚动条;
+ * 数据源全库统一为“IGS网络”两栏时舍去, 时间隐去年份保留月-日,
+ * 跨午夜(历元与接收日期不同)也能看清日期, 完整时刻在 title。 */
+.split[data-cols="2"] .tbl { overflow-x: hidden; }
+.split[data-cols="2"] table { table-layout: fixed; width: 100%; max-width: 100%; }
+.split[data-cols="2"] thead th,
+.split[data-cols="2"] tbody td {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-#valid-main > .card-note,
-#valid-main > .results:only-child { grid-column: 1 / -1; }
-
-@container (min-width: 1020px) {
-  #valid-main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #valid-main .results { padding: 12px; margin-bottom: 0; min-width: 0; }
-  /* 半宽下表格固定布局自适应, 不出现横向滚动条 */
-  #valid-main .split .tbl { overflow-x: hidden; }
-  #valid-main .split table { table-layout: fixed; width: 100%; max-width: 100%; }
-  #valid-main .split thead th,
-  #valid-main .split tbody td {
-    padding: 6px 5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  #valid-main .split thead th { font-size: 11.5px; letter-spacing: .02em; }
-  #valid-main .split tbody td { font-size: 12.5px; }
-  #valid-main .split td.time, #valid-main .split td.seen,
-  #valid-main .split td.num, #valid-main .split td.wk { font-size: 11px; }
-  #valid-main .split td.iode { font-size: 12px; }
-  #valid-main .split td.age { font-size: 12px; }
-  /* 数据源全库统一为“IGS网络”, 半宽时舍这一列 */
-  #valid-main .split thead th:nth-child(7),
-  #valid-main .split tbody td:nth-child(7) { display: none; }
-  /* 年份与顶部基准时刻同年, 半宽时只显示月-日 时:分:秒(完整时刻在 title) */
-  #valid-main .split .d .y { display: none; }
-  /* 列宽分配: 卫星/PRN/历元/龄期/周·周内秒/IODE/接收时间 */
-  #valid-main .split th:nth-child(1) { width: 9%; }
-  #valid-main .split th:nth-child(2) { width: 6%; }
-  #valid-main .split th:nth-child(3) { width: 25%; }
-  #valid-main .split th:nth-child(4) { width: 9%; }
-  #valid-main .split th:nth-child(5) { width: 19%; }
-  #valid-main .split th:nth-child(6) { width: 8%; }
-  #valid-main .split th:nth-child(8) { width: 24%; }
-}
+.split[data-cols="2"] thead th:nth-child(7),
+.split[data-cols="2"] tbody td:nth-child(7) { display: none; }
+.split[data-cols="2"] .d .y { display: none; }
+/* 列宽分配: 卫星/PRN/历元/龄期/周·周内秒/IODE/接收时间 */
+.split[data-cols="2"] th:nth-child(1) { width: 9%; }
+.split[data-cols="2"] th:nth-child(2) { width: 6%; }
+.split[data-cols="2"] th:nth-child(3) { width: 25%; }
+.split[data-cols="2"] th:nth-child(4) { width: 9%; }
+.split[data-cols="2"] th:nth-child(5) { width: 19%; }
+.split[data-cols="2"] th:nth-child(6) { width: 8%; }
+.split[data-cols="2"] th:nth-child(8) { width: 24%; }
 
 /* ---------- 星座小节 ---------- */
 .results { margin-bottom: 20px; }
@@ -133,16 +110,14 @@
 .split td.wk { font-size: 13px; }
 
 /* ---------- 两栏时收紧 (字号只降一级, 再小就看不清了) ---------- */
-.split[data-cols="2"] thead th { padding: 6px 8px; font-size: 12px; letter-spacing: .02em; }
-.split[data-cols="2"] tbody td { padding: 7px 8px; font-size: 13.5px; }
+.split[data-cols="2"] thead th { padding: 6px 5px; font-size: 11.5px; letter-spacing: .02em; }
+.split[data-cols="2"] tbody td { padding: 7px 5px; font-size: 12.5px; }
 .split[data-cols="2"] td.time, .split[data-cols="2"] td.seen,
-.split[data-cols="2"] td.num, .split[data-cols="2"] td.wk { font-size: 12.5px; }
-.split[data-cols="2"] td.iode { font-size: 13px; }
+.split[data-cols="2"] td.num, .split[data-cols="2"] td.wk { font-size: 11px; }
+.split[data-cols="2"] td.iode { font-size: 12px; }
 .split[data-cols="2"] td.src { font-size: 12px; }
-.split[data-cols="2"] td.age { font-size: 13px; }
+.split[data-cols="2"] td.age { font-size: 12px; }
 .split .d { margin-right: .3em; }
-/* 同组日期完全一致时才隐去日期前缀(表头已注明北京时间 UTC+8) */
-.split[data-cols="2"][data-same-day="1"] .d { display: none; }
 
 @media (max-width: 900px) {
   /* 数据源全库统一为“IGS网络”, 窄屏先舍这一列, 免得整行横着溢出 */

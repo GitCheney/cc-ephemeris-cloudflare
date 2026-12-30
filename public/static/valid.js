@@ -1,15 +1,16 @@
 /* 有效星历页: 宽度够时自动把每个星座的表拆成左右两栏
  *
  * 单栏 → 双栏只是把后半段 <tr> 搬到克隆出来的第二个表里, 不重新请求、不重建
- * 数据。判断依据三件事: 容器够宽、行数够多、同组日期一致(双栏会隐去日期前缀,
- * 日期不一致时隐去会误读, 所以保持单栏)。
+ * 数据。判断依据: 该系统允许拆栏(仅 GPS/北斗/Galileo/GLONASS, QZSS/NavIC
+ * 颗数少保持单栏)、容器够宽、行数够多。与日期是否一致无关: 双栏只隐去
+ * 年份、保留月-日, 跨午夜(历元与接收日期不同)照样拆栏且日期可读。
  *
  * 点击卫星仍然走 sat-detail.js 的全局委托, 搬动行不影响事件。
  */
 
-// 双栏时每个表至少这么宽: 8 列、13.5px、无日期前缀时实测最小内容 600px
-// (表头已拆成两行, 否则光“历元(北京时间 UTC+8)”一条就要 170px, 整表要到 745)。
-const NEED_PER_TABLE = 610;
+// 双栏时每个表至少这么宽: 固定布局+列宽分配+舍数据源列+时间只留月-日,
+// 520px 半宽下各列仍够用(历元列 25%≈130px 容纳“12-30 23:59:42”)。
+const NEED_PER_TABLE = 520;
 const MIN_ROWS = 8;           // 行数太少拆成两栏反而更零碎
 
 const splits = [...document.querySelectorAll('.split')].map((wrap) => {
@@ -48,7 +49,7 @@ let pending = 0;
 function layout() {
   for (const st of splits) {
     const room = st.wrap.clientWidth;
-    const two = st.wrap.dataset.sameDay === '1'
+    const two = st.wrap.dataset.split === '1'
       && st.all.length >= MIN_ROWS
       && room >= NEED_PER_TABLE * 2 + 22;
     setCols(st, two ? 2 : 1);

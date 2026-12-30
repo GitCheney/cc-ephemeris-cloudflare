@@ -5,6 +5,8 @@ const NAMES = { GPS: 'GPS', BDS: '北斗', GAL: 'Galileo', GLO: 'GLONASS', QZSS:
 const COLORS = { GPS: '#58a6ff', BDS: '#f778ba', GAL: '#3fb950', GLO: '#d29922', QZSS: '#00b8a9', NAVIC: '#ff6b6b' };
 const ORDER = ['GPS', 'BDS', 'GAL', 'GLO', 'QZSS', 'NAVIC'];
 const B4_SYS = { GPS: 'b4_gps', BDS: 'b4_bds', GLO: 'b4_glo', GAL: 'b4_gal' };
+/* 只有这四个系统内部拆左右两栏; QZSS/NavIC 颗数少, 保持单栏 */
+const SPLIT_SYS = new Set(['GPS', 'BDS', 'GAL', 'GLO']);
 
 const esc = (v) => String(v ?? '—').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -33,7 +35,7 @@ function ageText(age) {
   return future ? `未来 ${text}` : text;
 }
 
-/* "YYYY-MM-DD HH:MM:SS" -> 日期(年份单独成 span, 两列半宽时可隐去) + 时刻 */
+/* "YYYY-MM-DD HH:MM:SS" -> 日期(年份单独成 span, 系统内部两栏半宽时隐去年份保留月-日) + 时刻 */
 function dateHtml(bj) {
   if (!bj || bj.length < 19) return esc(bj);
   return `<span class="d"><span class="y">${bj.slice(0, 5)}</span>${bj.slice(5, 10)}</span><span class="tm">${bj.slice(11)}</span>`;
@@ -82,7 +84,7 @@ function sectionHtml(sys, items) {
       <a class="results-json results-json--push" href="/valid/${sys.toLowerCase()}.json" target="_blank" rel="noopener">查看 JSON</a>
       ${b4 ? `<a class="results-json" href="/api/v1/${b4}" target="_blank" rel="noopener">B4-JSON</a>` : ''}
     </div>
-    <div class="split" data-cols="1" data-same-day="${sameDay ? 1 : 0}">
+    <div class="split" data-cols="1" data-split="${SPLIT_SYS.has(sys) ? 1 : 0}" data-same-day="${sameDay ? 1 : 0}">
       <div class="tbl">
         <table>
           <thead><tr><th scope="col">卫星</th><th scope="col">PRN</th><th scope="col">历元<span class="th-sub">北京时间 UTC+8</span></th><th scope="col">龄期</th><th scope="col">${sys === 'GLO' ? 'N4 / Nt · tb' : '周 / 周内秒'}</th><th scope="col" title="GPS/BDS/GAL/QZSS/NavIC 为 IODE（星历数据版本号）；GLONASS 没有 IODE，此列显示频分载波频点号 k">IODE</th><th scope="col">数据源</th><th scope="col">接收时间<span class="th-sub">北京时间 UTC+8</span></th></tr></thead>
@@ -115,7 +117,7 @@ async function main() {
       ? grouped.map(([sys, items]) => sectionHtml(sys, items)).join('')
       : '<p class="glass panel card-note">暂无有效星历，请等待下一次同步。</p>';
     // 表格渲染完再加载原版双栏布局逻辑 (它在加载时扫描 .split)
-    await import('./valid.js?v=20261227');
+    await import('./valid.js?v=20261231b');
   } catch (e) {
     mainEl.innerHTML = `<p class="glass panel card-note">加载失败：${esc(e.message)}，请稍后刷新。</p>`;
   }
