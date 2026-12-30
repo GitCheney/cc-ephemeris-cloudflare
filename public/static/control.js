@@ -47,7 +47,7 @@
     hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
     checked: {}, attenIn: {}, delayIn: {},
     ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null, activeTab: "common", q736Timer: null,
-    q739Timer: null, q739Delay: null, p786At: 0, pending602: null, emit625: null, emitBoth602: false,
+    q739Timer: null, q739Delay: null, p786At: 0, emitSince: 0, pending602: null, emit625: null, emitBoth602: false,
     autoLocal: null, devInfo: {}, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
   };
 
@@ -796,8 +796,11 @@
     setText("ctl-cur-cir", fmtNum(hbNum(d,"fCirRadius"))+" m");
     setText("ctl-cur-cycle", fmtNum(hbNum(d,"fCirCycle"))+" s");
     renderAttenDelayMean(); // 600 四频点 + 789 其余频点合并均值, 计数为有数据频点数
-    if (emitLabels.length && !state.emitSince) state.emitSince = Date.now();
-    if (!emitLabels.length) state.emitSince = 0;
+    /* 发射计时以 600 iFreqSwitchSta 实际开启频点为准 (非 iEmitMode 模式位):
+     * 首帧开启记时间戳, 全部关闭清零; 602 切 625 期间频点持续开启不断计时;
+     * 秒数用时间戳差计算, 切后台定时器节流不累积误差, 回前台立即刷新 */
+    if (onCount > 0 && !state.emitSince) state.emitSince = Date.now();
+    if (onCount === 0) state.emitSince = 0;
     var emitSec = state.emitSince ? Math.floor((Date.now()-state.emitSince)/1000) : 0;
     setText("ctl-emit-sec", emitSec+"秒"); setText("ctl-emit-sec2", emitSec+"秒");
     /* 便携状态区以 786 (736 查询) 为准: 600 与 786 枚举文案不同
@@ -2154,7 +2157,8 @@
     });
     var es = $("ctl-ephload-state"); if (es) es.textContent = "—";
     state.fileCfg = null; state.autoLocal = null; state.config787 = {}; state.p786At = 0;
-    state.pending602 = null; state.emit625 = null; state.emitBoth602 = false;
+    state.pending602 = null; state.emit625 = null; state.emitBoth602 = false; state.emitSince = 0;
+    ["ctl-emit-sec", "ctl-emit-sec2"].forEach(function (id) { var el = $(id); if (el) el.textContent = "0秒"; });
     ["ctl-filecfg-state", "ctl-syncloc-state", "ctl-p-speed", "ctl-p-power"].forEach(function (id) {
       var el = $(id); if (el) el.textContent = "—";
     });
@@ -2175,4 +2179,7 @@
   setInterval(function () {
     if (state.ready) { renderStatus(); setConnUiLight(); }
   }, 1000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && state.ready) renderStatus(); // 回前台立即按时间戳差刷新计时
+  });
 })();
