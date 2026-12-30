@@ -140,6 +140,15 @@
       log("sys", "已取消发送 " + code);
       return false;
     }
+    /* 指令显示勾选: 操作指令先弹窗显示帧, 确认再发送; 自动/周期/查询帧 opts.silent 不弹窗 */
+    if (!confirmMsg && !(opts && opts.silent)) {
+      var showCmd = $("ctl-show-cmd");
+      if (showCmd && showCmd.checked &&
+          !window.confirm("将发送指令 " + code + "：\n\n" + frame + "\n\n确认发送？")) {
+        log("sys", "已取消发送 " + code + "（指令显示确认取消）");
+        return false;
+      }
+    }
     state.ws.send(JSON.stringify({ type: "send", frame: frame }));
     log("tx", frame);
     if (code === "602" && isEmitOn(code, payload)) {
@@ -166,7 +175,7 @@
     state.pending602 = null;
     log("err", "602 反馈 iState=" + iState + (iState === 0 ? "（失败）" : "（不支持）") +
       "，立即切换 625 发射（" + pending.desc + "）");
-    if (send("625", pending.payload625, null, { noAutoDelay: true })) {
+    if (send("625", pending.payload625, null, { noAutoDelay: true, silent: true })) {
       state.emit625 = pending.payload625;
       log("sys", "已切换 625 发射，关发射将自动用 625");
     } else {
@@ -275,7 +284,7 @@
         clearInterval(devInfoTimer); devInfoTimer = null; return;
       }
       devInfoTries++;
-      send("631", { sSysVer: "SYSVER" });
+      send("631", { sSysVer: "SYSVER" }, null, { silent: true });
       if (devInfoTries >= 6) {
         clearInterval(devInfoTimer); devInfoTimer = null;
         log("err", "631 查询无 681 反馈，SN/版本/授权未回填");
@@ -1262,7 +1271,7 @@
     });
     if (!Object.keys(payload).length) { log("err", "未发送 604 自动补偿：无支持频点"); return false; }
     renderAttenDelay();
-    return send("604", payload);
+    return send("604", payload, null, { silent: true });
   }
   function applyAutoDelayOnEmit() {
     if (!$("ctl-delay-auto").checked) return;
@@ -1493,7 +1502,7 @@
     }
     setSportChecks(sw === 1, sw === 2);
   }
-  function querySportMode() { if (state.ready) send("743", {}); }
+  function querySportMode() { if (state.ready) send("743", {}, null, { silent: true }); }
   function send704(on) {
     var payload = { iSwitchSportMode: on ? 1 : 0 };
     if (on) {
@@ -1542,7 +1551,7 @@
     var t = numOf("ctl-emit-time") || 10;
     var interval = Math.min(30000, Math.max(2000, t * 500));
     state.guardTimer = setInterval(function () {
-      if (state.ready) send("706", { iUserHeartBeat: 1 });
+      if (state.ready) send("706", { iUserHeartBeat: 1 }, null, { silent: true });
     }, interval);
     log("sys", "706 间隔 " + Math.round(interval / 1000) + " s");
   }
@@ -2058,7 +2067,7 @@
   }
   function queryPortableState() {
     if (state.ready) send("736", { iDevRunRequest: 1, iDevEmitRequest: 1, iDevRcvRequest: 1,
-      iDevWarnRequest: 1, iDevModeRequest: 1, iDevPowerGearRequest: 1, iDevSpeedGearRequest: 1 });
+      iDevWarnRequest: 1, iDevModeRequest: 1, iDevPowerGearRequest: 1, iDevSpeedGearRequest: 1 }, null, { silent: true });
   }
   /* 736 持续查询 (1 s): 复选默认勾选; 仅便携页签 + 已连接 +
    * 配置文件使能开启 (787 真实状态) 时查询, 任一不满足自动停,
@@ -2090,8 +2099,8 @@
   });
   function queryConfigParams(manual) {
     if (!state.ready) { if (manual) log("err", "未连接，未查询配置"); return; }
-    send("737", { iLureParmRequest: 1 }); // 速度/功率/圆周档位参数
-    setTimeout(function () { if (state.ready) send("737", { iConfigSwitchParmRequest: 1 }); }, 250);
+    send("737", { iLureParmRequest: 1 }, null, { silent: true }); // 速度/功率/圆周档位参数
+    setTimeout(function () { if (state.ready) send("737", { iConfigSwitchParmRequest: 1 }, null, { silent: true }); }, 250);
     setTimeout(queryPortableState, 500); // 档位选中态以 786 回报为准
     if (manual) log("sys", "已查询配置文件参数（737）");
   }
