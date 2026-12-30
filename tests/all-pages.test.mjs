@@ -174,7 +174,9 @@ ok(ctlHtml.includes('<option value="line" selected>直线角度</option><option 
   ctlJs.includes("applySportState") && ctlJs.includes("sportPending"),
   "新运动模式勾选一帧带开关加模式参数开启取消关闭600与793真实状态回填");
 ok(ctlHtml.includes('id="ctl-map-source"') && ctlHtml.includes('id="ctl-map-follow"') &&
-  ctlHtml.includes('id="ctl-map-track-clear"') && ctlHtml.includes('id="ctl-map-attr"') &&
+  ctlHtml.includes('id="ctl-map-track-clear"') && !ctlHtml.includes('id="ctl-map-attr"') && !ctlJs.includes('©') &&
+  ctlHtml.includes('class="btn-ghost ctl-map-zoom" type="button" id="ctl-map-zoom-in"') &&
+  readFileSync(pub("/static/control.css"), "utf8").includes('.ctl-map-bar .ctl-map-zoom{flex:0 0 22px;width:22px') &&
   ctlJs.includes("MAP_SOURCES") && ctlJs.includes("webrd0") && ctlJs.includes("tile.openstreetmap.org") &&
   ctlJs.includes("wgsToGcj") && ctlJs.includes("gcjToWgs") && ctlJs.includes("recordTrack") &&
   ctlJs.includes("mapState.track.length > 2000") && ctlJs.includes("dbFixLon") && ctlJs.includes("dbSimuLon") &&
@@ -183,7 +185,7 @@ ok(ctlHtml.includes('id="ctl-map-source"') && ctlHtml.includes('id="ctl-map-foll
   ctlJs.includes('fmtNum(hbNum(state.hb, "dbSimuAlt"))') && ctlJs.includes("lines.forEach") &&
   ctlJs.includes("mapState.speed = v < 0.05 ? 0 : v") && !ctlJs.includes("mapState.speed * 0.5") &&
   ctlJs.includes("已回填 601 输入"),
-  "位置地图免费瓦片高德OSM-CARTO双标记轨迹纯红圆点与红线限长点击回填601模拟位置两行经纬高度与速度双单位m/s与km/h输入位置标记仅勾选输入时显示模拟速度相邻不同位置距离除真实时间差不平滑同位置重渲染不算零速样本");
+  "位置地图免费瓦片高德OSM-CARTO双标记轨迹纯红圆点与红线限长点击回填601模拟位置两行经纬高度与速度双单位m/s与km/h输入位置标记仅勾选输入时显示模拟速度相邻不同位置距离除真实时间差不平滑同位置重渲染不算零速样本工具栏无图源版权文字缩放按钮22px小尺寸");
 const opticsCss = readFileSync(pub("/static/optics.css"), "utf8");
 ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::-webkit-scrollbar"),
   "侧边栏无滚动条");
