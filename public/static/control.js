@@ -1855,52 +1855,73 @@
   $("cfgtool-nofly-add").addEventListener("click", function () { writeNoFly("+"); });
   $("cfgtool-nofly-del").addEventListener("click", function () { writeNoFly("-"); });
 
-  /* ---------- 星历加注: 四系统同时 / 单系统, 15 分钟刷新 ---------- */
+  /* ---------- 星历加注: 四系统同时 / 单系统, 一次性加注 ---------- */
   var EPH_SYSTEMS = {
     GPS: ["GPS", "/api/v1/b4_gps"], BDS: ["北斗", "/api/v1/b4_bds"],
     GLO: ["GLONASS", "/api/v1/b4_glo"], GAL: ["Galileo", "/api/v1/b4_gal"],
   };
-  function fetchEphFrames(sys) {
-    return fetch(EPH_SYSTEMS[sys][1]).then(function (r) {
-      if (!r.ok) throw new Error(EPH_SYSTEMS[sys][0] + " HTTP " + r.status);
+  var EPH_ITYPE_SYS = { 0: "GPS", 1: "BDS", 2: "GLO", 3: "GAL" };
+  function parseEphFrames(text, fallbackSys) {
+    return text.split(/\r?\n/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return /^FF\d{4}\d{3}/.test(x); })
+      .map(function (frame) {
+        var sys = fallbackSys;
+        try {
+          var body = JSON.parse(frame.slice(9));
+          if (EPH_ITYPE_SYS[body.iType]) sys = EPH_ITYPE_SYS[body.iType];
+        } catch (e) { /* 保留来源系统 */ }
+        return { sys: sys, frame: frame };
+      });
+  }
+  function fetchEphFrames(sel) {
+    var url = sel === "ALL" ? "/api/v1/b4_all" : EPH_SYSTEMS[sel][1];
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
       return r.text();
     }).then(function (text) {
-      var frames = text.split(/\r?\n/).map(function (x) { return x.trim(); })
-        .filter(function (x) { return /^FF\d{4}\d{3}/.test(x); });
-      if (!frames.length) throw new Error(EPH_SYSTEMS[sys][0] + " 无加注帧");
-      return { sys: sys, frames: frames };
+      var frames = parseEphFrames(text, sel === "ALL" ? null : sel);
+      if (!frames.length) throw new Error("无加注帧");
+      /* 按系统分组排序: GPS -> 北斗 -> GLONASS -> Galileo, 逐系统完整下发 */
+      var order = { GPS: 0, BDS: 1, GLO: 2, GAL: 3 };
+      frames.sort(function (a, b) { return (order[a.sys] || 9) - (order[b.sys] || 9); });
+      return frames;
     });
   }
   function loadEphOnce(token, sel) {
-    var systems = sel === "ALL" ? ["GPS", "BDS", "GLO", "GAL"] : [sel];
     var label = sel === "ALL" ? "全部四系统" : EPH_SYSTEMS[sel][0];
-    return Promise.allSettled(systems.map(fetchEphFrames)).then(function (results) {
-      var frames = [], errors = [];
-      results.forEach(function (r, i) {
-        if (r.status === "fulfilled") {
-          frames = frames.concat(r.value.frames);
-          log("sys", "星历加注：取到" + EPH_SYSTEMS[systems[i]][0] + " " + r.value.frames.length + " 帧");
-        } else errors.push(r.reason.message);
+    return fetchEphFrames(sel).then(function (frames) {
+      var counts = {};
+      frames.forEach(function (f) { counts[f.sys] = (counts[f.sys] || 0) + 1; });
+      Object.keys(counts).forEach(function (sys) {
+        log("sys", "星历加注：取到" + (EPH_SYSTEMS[sys] ? EPH_SYSTEMS[sys][0] : sys) + " " + counts[sys] + " 帧");
       });
-      if (errors.length) log("err", "星历加注取帧失败：" + errors.join("；"));
-      if (!frames.length) throw new Error(errors.join("；") || "无加注帧");
       log("sys", "星历加注（" + label + "）：共 " + frames.length + " 帧，开始下发");
-      var i = 0;
+      var i = 0, sentBySys = {};
       return new Promise(function (resolve) {
         (function step() {
           if (token !== state.ephToken || !$("ctl-ephload-check").checked) { resolve(false); return; }
           if (i >= frames.length) {
             $("ctl-ephload-state").textContent = label + " " + frames.length + " 帧";
+            Object.keys(sentBySys).forEach(function (sys) {
+              log("sys", "星历加注已下发" + (EPH_SYSTEMS[sys] ? EPH_SYSTEMS[sys][0] : sys) + " " + sentBySys[sys] + " 帧");
+            });
             log("sys", "星历加注完成（" + label + "）：" + frames.length + " 帧");
             resolve(true); return;
           }
-          if (!sendRawFrame(frames[i])) { log("err", "星历加注中断：未连接"); resolve(false); return; }
+          var cur = frames[i];
+          if (!sendRawFrame(cur.frame)) { log("err", "星历加注中断：未连接"); resolve(false); return; }
+          sentBySys[cur.sys] = (sentBySys[cur.sys] || 0) + 1;
           i++;
           if (i % 10 === 0 || i === frames.length) {
             $("ctl-ephload-state").textContent = label + " " + i + "/" + frames.length;
-            if (i % 50 === 0) log("sys", "星历加注进度 " + i + "/" + frames.length);
           }
-          setTimeout(step, 30);
+          /* 100ms/帧防 UDP 丢帧; 系统切换时停顿 600ms 并记录该系统完成 */
+          var delay = 100;
+          if (i < frames.length && frames[i].sys !== cur.sys) {
+            log("sys", "星历加注已下发" + (EPH_SYSTEMS[cur.sys] ? EPH_SYSTEMS[cur.sys][0] : cur.sys) + " " + sentBySys[cur.sys] + " 帧");
+            delay = 600;
+          }
+          setTimeout(step, delay);
         })();
       });
     });
@@ -1912,14 +1933,17 @@
       $("ctl-ephload-check").checked = false; return;
     }
     var token = ++state.ephToken;
-    var run = function () {
-      loadEphOnce(token, $("ctl-ephload-system").value).catch(function (e) {
-        log("err", "星历加注失败：" + e.message);
-        $("ctl-ephload-state").textContent = "失败";
-      });
-    };
-    run();
-    state.ephTimer = setInterval(run, 15 * 60 * 1000);
+    /* 一次性加注: 完成或失败后自动取消勾选, 不再周期刷新 */
+    loadEphOnce(token, $("ctl-ephload-system").value).then(function (ok) {
+      if (token !== state.ephToken) return;
+      $("ctl-ephload-check").checked = false;
+      if (!ok) log("err", "星历加注未完成，已取消勾选");
+    }).catch(function (e) {
+      if (token !== state.ephToken) return;
+      log("err", "星历加注失败：" + e.message + "，已取消勾选");
+      $("ctl-ephload-state").textContent = "失败";
+      $("ctl-ephload-check").checked = false;
+    });
   }
   function stopEphLoad(keepCheck) {
     state.ephToken++;
