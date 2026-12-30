@@ -152,6 +152,11 @@ ok(readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-line{fle
   readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-list{flex:1 1 0"),
   "设备类型标题与第一行频点同行第二行左对齐");
 ok(ctlJs.includes("renderAttenDelayMean") && ctlJs.includes("dataN") && ctlJs.includes("aFreqInfo") && ctlJs.includes("Object.assign({}, state.freq789"), "衰减/时延 600无数据频点取789合并均值与明细");
+ok(ctlJs.includes("pending602") && ctlJs.includes("handle602Feedback") && ctlJs.includes('"652"') && ctlJs.includes("fallback625Payload") && ctlJs.includes("emit625") && ctlJs.includes("立即切换 625 发射") && ctlJs.includes("改用 625 关发射"), "602反馈iState=0/2自动切625发射且关发射同步625");
+ok(readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-switches{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))") &&
+  readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-any-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))") &&
+  ctlJs.includes("ctl-any-emit") && ctlJs.includes("ctl-any-off") && !ctlJs.includes("ctl-602-apply"),
+  "任意频点面板每行5个等宽网格底部三按钮精简");
 const opticsCss = readFileSync(pub("/static/optics.css"), "utf8");
 ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::-webkit-scrollbar"),
   "侧边栏无滚动条");
