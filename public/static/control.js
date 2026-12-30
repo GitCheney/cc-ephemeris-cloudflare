@@ -696,6 +696,7 @@
     if (!list.children.length) list.textContent = "—";
   }
   function renderStatus() {
+    if (typeof recordTrack === "function" && typeof mapState !== "undefined") { recordTrack(); if (state.activeTab === "map") drawMap(); }
     var d = state.hb;
     var grid = $("ctl-status-grid");
     grid.textContent = "";
@@ -1586,65 +1587,282 @@
     if (p) { p.iCirRotDir = Number($("ctl-cir-dir").value); send("610", p); }
   });
 
-  /* 位置地图: 本地经纬度示意, 无在线瓦片 */
-  function mapCenter() {
-    var lon = numOf("ctl-map-lon"), lat = numOf("ctl-map-lat");
-    if (lon !== null && lat !== null) return [lon, lat];
+  /* 位置地图: 免费瓦片 (免 key, 无第三方库, 自研墨卡托渲染)
+     默认高德瓦片国内直连快, 为 GCJ-02 坐标系, 显示前 WGS84->GCJ02, 点击回填反算;
+     OSM/CARTO 为 WGS84 直显, 国内可能慢/不通; 瓦片失败自动保留经纬网格示意。 */
+  var MAP_SOURCES = {
+    amap: { name: "高德", gcj: true, attr: "© 高德地图",
+      url: function (z, x, y) { return "https://webrd0" + (1 + (x + y) % 4) +
+        ".is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=" + x + "&y=" + y + "&z=" + z; } },
+    osm: { name: "OSM", gcj: false, attr: "© OpenStreetMap contributors",
+      url: function (z, x, y) { return "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png"; } },
+    carto: { name: "CARTO", gcj: false, attr: "© OpenStreetMap contributors © CARTO",
+      url: function (z, x, y) { return "https://basemaps.cartocdn.com/light_all/" + z + "/" + x + "/" + y + ".png"; } },
+    none: { name: "示意", gcj: false, attr: "", url: null },
+  };
+  var mapState = { lon: null, lat: null, zoom: 15, source: "amap", follow: true,
+    track: [], tiles: {}, tileFail: 0, drag: null, moved: false, speed: null, speedAt: 0 };
+  try {
+    var savedSrc = localStorage.getItem("ctl-map-source");
+    if (savedSrc && MAP_SOURCES[savedSrc]) mapState.source = savedSrc;
+  } catch (e) { /* localStorage 不可用时用默认高德 */ }
+  function outOfChina(lon, lat) { return lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271; }
+  function gcjDelta(lon, lat) {
+    var a = 6378245.0, ee = 0.00669342162296594323;
+    var dLat = -100 + 2 * lon + 3 * lat + 0.2 * lat * lat + 0.1 * lon * lat + 0.2 * Math.sqrt(Math.abs(lon));
+    dLat += (20 * Math.sin(6 * lon * Math.PI) + 20 * Math.sin(2 * lon * Math.PI)) * 2 / 3;
+    dLat += (20 * Math.sin(lat * Math.PI) + 40 * Math.sin(lat / 3 * Math.PI)) * 2 / 3;
+    dLat += (160 * Math.sin(lat / 12 * Math.PI) + 320 * Math.sin(lat * Math.PI / 30)) * 2 / 3;
+    var dLon = 300 + lon + 2 * lat + 0.1 * lon * lon + 0.1 * lon * lat + 0.1 * Math.sqrt(Math.abs(lon));
+    dLon += (20 * Math.sin(6 * lon * Math.PI) + 20 * Math.sin(2 * lon * Math.PI)) * 2 / 3;
+    dLon += (20 * Math.sin(lon * Math.PI) + 40 * Math.sin(lon / 3 * Math.PI)) * 2 / 3;
+    dLon += (150 * Math.sin(lon / 12 * Math.PI) + 300 * Math.sin(lon / 30 * Math.PI)) * 2 / 3;
+    var rad = lat / 180 * Math.PI, magic = 1 - ee * Math.sin(rad) * Math.sin(rad);
+    dLat = dLat * 180 / ((a * (1 - ee)) / (magic * Math.sqrt(magic)) * Math.PI);
+    dLon = dLon * 180 / (a / Math.sqrt(magic) * Math.cos(rad) * Math.PI);
+    return [dLon, dLat];
+  }
+  function wgsToGcj(lon, lat) {
+    if (outOfChina(lon, lat)) return [lon, lat];
+    var d = gcjDelta(lon - 105, lat - 35);
+    return [lon + d[0], lat + d[1]];
+  }
+  function gcjToWgs(lon, lat) {
+    if (outOfChina(lon, lat)) return [lon, lat];
+    var w = [lon, lat];
+    for (var i = 0; i < 3; i++) { var g = wgsToGcj(w[0], w[1]); w = [w[0] + lon - g[0], w[1] + lat - g[1]]; }
+    return w;
+  }
+  function toDisplay(lon, lat) {
+    return MAP_SOURCES[mapState.source].gcj ? wgsToGcj(lon, lat) : [lon, lat];
+  }
+  function fromDisplay(lon, lat) {
+    return MAP_SOURCES[mapState.source].gcj ? gcjToWgs(lon, lat) : [lon, lat];
+  }
+  function haversineM(lon1, lat1, lon2, lat2) {
+    var r = Math.PI / 180, dLat = (lat2 - lat1) * r, dLon = (lon2 - lon1) * r;
+    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+  function recordTrack() {
+    var lon = hbNum(state.hb, "dbSimuLon"), lat = hbNum(state.hb, "dbSimuLat");
+    if (lon === null || lat === null || (lon === 0 && lat === 0)) { mapState.speed = null; return; }
+    var now = Date.now();
+    var last = mapState.track[mapState.track.length - 1];
+    if (last) {
+      var dt = (now - last[2]) / 1000;
+      if (dt >= 0.5) { /* 相邻模拟位置距离/时间差推算速度, 不用上报固定速度 */
+        var v = haversineM(last[0], last[1], lon, lat) / dt;
+        mapState.speed = mapState.speed === null ? v : mapState.speed * 0.5 + v * 0.5;
+        if (v < 0.05) mapState.speed = 0;
+        mapState.speedAt = now;
+      }
+      if (Math.abs(last[0] - lon) < 1e-7 && Math.abs(last[1] - lat) < 1e-7) {
+        if (now - last[2] > 3000) mapState.speed = 0; /* 静止显 0 */
+        return;
+      }
+    }
+    mapState.track.push([lon, lat, now]);
+    if (mapState.track.length > 2000) mapState.track.splice(0, mapState.track.length - 2000);
+  }
+  function simuSpeedText() {
+    if (mapState.speed === null || Date.now() - mapState.speedAt > 10000) return "—";
+    return mapState.speed.toFixed(2) + " m/s (" + (mapState.speed * 3.6).toFixed(2) + " km/h)";
+  }
+  function mapCenterWgs() {
+    if (mapState.lon !== null) return [mapState.lon, mapState.lat];
     var d = state.hb;
-    if (hbNum(d, "dbFixLon") !== null) return [hbNum(d, "dbFixLon"), hbNum(d, "dbFixLat")];
     if (hbNum(d, "dbSimuLon") !== null) return [hbNum(d, "dbSimuLon"), hbNum(d, "dbSimuLat")];
+    if (hbNum(d, "dbFixLon") !== null) return [hbNum(d, "dbFixLon"), hbNum(d, "dbFixLat")];
     var inLon = numOf("ctl-lon"), inLat = numOf("ctl-lat");
     if (inLon !== null && inLat !== null) return [inLon, inLat];
-    return [104.0759937, 30.5611823]; // 协议示例坐标, 仅作无数据时示意中心
+    return [104.0668, 30.5728]; // 无数据时成都示意中心
+  }
+  function project(lon, lat, zoom) {
+    var s = 256 * Math.pow(2, zoom);
+    var sin = Math.sin(Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI / 180);
+    return [(lon + 180) / 360 * s, (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * s];
+  }
+  function unproject(x, y, zoom) {
+    var s = 256 * Math.pow(2, zoom);
+    return [x / s * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * y / s))) * 180 / Math.PI];
   }
   function drawMap() {
+    recordTrack();
     var canvas = $("ctl-map-canvas");
-    if (!canvas || canvas.offsetParent === null && document.querySelector('[data-tabpage="map"]').hidden) return;
+    var page = document.querySelector('[data-tabpage="map"]');
+    if (!canvas || (page && page.hidden)) return;
+    var followEl = $("ctl-map-follow");
+    mapState.follow = !followEl || followEl.checked;
+    if (mapState.follow) {
+      var sLon = hbNum(state.hb, "dbSimuLon"), sLat = hbNum(state.hb, "dbSimuLat");
+      var fLon = hbNum(state.hb, "dbFixLon"), fLat = hbNum(state.hb, "dbFixLat");
+      if (sLon !== null && sLat !== null) { mapState.lon = sLon; mapState.lat = sLat; }
+      else if (fLon !== null && fLat !== null) { mapState.lon = fLon; mapState.lat = fLat; }
+    }
+    var rect = canvas.getBoundingClientRect();
+    var W = Math.max(320, Math.round(rect.width)), H = 460;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
+      canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.height = H + "px";
+    }
     var ctx = canvas.getContext("2d");
-    var W = canvas.width, H = canvas.height;
-    var center = mapCenter();
-    var span = numOf("ctl-map-span") || 0.05;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     var dark = document.documentElement.getAttribute("data-theme") === "dark";
-    ctx.clearRect(0, 0, W, H);
-    ctx.strokeStyle = dark ? "rgba(160,190,220,.25)" : "rgba(40,80,120,.22)";
-    ctx.fillStyle = dark ? "#9db8d2" : "#46617a";
-    ctx.font = "12px sans-serif";
-    var xOf = function (lon) { return W / 2 + (lon - center[0]) / span * W; };
-    var yOf = function (lat) { return H / 2 - (lat - center[1]) / (span * H / W) * H; };
-    for (var i = -2; i <= 2; i++) {
-      var gx = W / 2 + i * W / 4, gy = H / 2 + i * H / 4;
-      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
-      ctx.fillText((center[0] + i * span / 4).toFixed(5), gx + 4, H - 8);
-      ctx.fillText((center[1] - i * span * H / W / 4).toFixed(5), 6, gy - 4);
+    ctx.fillStyle = dark ? "#16222e" : "#eef3f6"; ctx.fillRect(0, 0, W, H);
+    var centerWgs = mapCenterWgs();
+    var center = toDisplay(centerWgs[0], centerWgs[1]);
+    var zoom = mapState.zoom;
+    var cPx = project(center[0], center[1], zoom);
+    var originX = cPx[0] - W / 2, originY = cPx[1] - H / 2;
+    var src = MAP_SOURCES[mapState.source];
+    if (src.url) {
+      var maxTile = Math.pow(2, zoom);
+      var tx0 = Math.floor(originX / 256), tx1 = Math.floor((originX + W) / 256);
+      var ty0 = Math.floor(originY / 256), ty1 = Math.floor((originY + H) / 256);
+      for (var tx = tx0; tx <= tx1; tx++) for (var ty = ty0; ty <= ty1; ty++) {
+        if (ty < 0 || ty >= maxTile) continue;
+        var wx = ((tx % maxTile) + maxTile) % maxTile;
+        var key = mapState.source + "/" + zoom + "/" + wx + "/" + ty;
+        var img = mapState.tiles[key];
+        if (!img) {
+          img = new Image(); img.crossOrigin = "anonymous";
+          img.onload = function () { drawMap(); };
+          img.onerror = function () { this.dataset.fail = "1"; mapState.tileFail++; drawMap(); };
+          img.src = src.url(zoom, wx, ty);
+          mapState.tiles[key] = img;
+          if (Object.keys(mapState.tiles).length > 400) mapState.tiles = {};
+        }
+        if (img.complete && img.naturalWidth) {
+          ctx.drawImage(img, tx * 256 - originX, ty * 256 - originY, 256, 256);
+        }
+      }
+    } else {
+      ctx.strokeStyle = dark ? "rgba(160,190,220,.25)" : "rgba(40,80,120,.22)";
+      ctx.fillStyle = dark ? "#9db8d2" : "#46617a"; ctx.font = "12px sans-serif";
+      for (var gx = 0; gx <= W; gx += 110) {
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+        var gl = fromDisplay(unproject(originX + gx, originY, zoom)[0], center[1]);
+        ctx.fillText(gl[0].toFixed(5), gx + 4, H - 8);
+      }
+      for (var gy = 0; gy <= H; gy += 110) {
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+        var gt = fromDisplay(center[0], unproject(originX, originY + gy, zoom)[1]);
+        ctx.fillText(gt[1].toFixed(5), 6, gy - 4);
+      }
+    }
+    function xyOf(lon, lat) {
+      var disp = toDisplay(lon, lat), px = project(disp[0], disp[1], zoom);
+      return [px[0] - originX, px[1] - originY];
+    }
+    if (mapState.track.length > 1) {
+      ctx.strokeStyle = "#cf222e"; ctx.lineWidth = 2.5; ctx.beginPath();
+      mapState.track.forEach(function (pt, i) {
+        var xy = xyOf(pt[0], pt[1]);
+        if (i === 0) ctx.moveTo(xy[0], xy[1]); else ctx.lineTo(xy[0], xy[1]);
+      });
+      ctx.stroke(); ctx.lineWidth = 1;
     }
     var points = [
-      ["定位位置", hbNum(state.hb, "dbFixLon"), hbNum(state.hb, "dbFixLat"), "#1a7f37"],
-      ["诱骗位置", hbNum(state.hb, "dbSimuLon"), hbNum(state.hb, "dbSimuLat"), "#cf222e"],
-      ["输入位置", numOf("ctl-lon"), numOf("ctl-lat"), "#245581"],
+      ["设备定位", hbNum(state.hb, "dbFixLon"), hbNum(state.hb, "dbFixLat"), "#1a7f37"],
+      ["模拟位置", hbNum(state.hb, "dbSimuLon"), hbNum(state.hb, "dbSimuLat"), "#cf222e"],
+      ["输入位置", numOf("ctl-lon"), numOf("ctl-lat"), "#1677ff"],
     ];
+    ctx.font = "bold 12px sans-serif";
     points.forEach(function (pt) {
       if (pt[1] === null || pt[2] === null) return;
-      var x = xOf(pt[1]), y = yOf(pt[2]);
-      ctx.fillStyle = pt[3];
-      ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
-      ctx.fillText(pt[0] + " " + pt[1].toFixed(6) + ", " + pt[2].toFixed(6), x + 11, y + 4);
+      var xy = xyOf(pt[1], pt[2]);
+      ctx.fillStyle = pt[3]; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(xy[0], xy[1], 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      var label = pt[0] + " " + pt[1].toFixed(6) + ", " + pt[2].toFixed(6) +
+        (pt[0] === "模拟位置" ? " · " + simuSpeedText() : "");
+      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.85)";
+      ctx.strokeText(label, xy[0] + 11, xy[1] + 4);
+      ctx.fillText(label, xy[0] + 11, xy[1] + 4); ctx.lineWidth = 1;
     });
-    $("ctl-map-note").textContent = "中心 " + center[0].toFixed(6) + ", " + center[1].toFixed(6) +
-      " · 跨度 " + span + "°";
+    var note = $("ctl-map-note");
+    if (note) note.textContent = src.name + " z" + zoom + " · 模拟速度 " + simuSpeedText() + " · 轨迹 " + mapState.track.length + " 点" +
+      (mapState.tileFail ? " · 瓦片失败 " + mapState.tileFail + "（可切换图源）" : "");
+    var attr = $("ctl-map-attr");
+    if (attr) attr.textContent = src.attr;
   }
-  $("ctl-map-refresh").addEventListener("click", drawMap);
-  $("ctl-map-canvas").addEventListener("click", function (ev) {
-    var canvas = $("ctl-map-canvas"), rect = canvas.getBoundingClientRect();
-    var center = mapCenter(), span = numOf("ctl-map-span") || 0.05;
-    var fx = (ev.clientX - rect.left) / rect.width, fy = (ev.clientY - rect.top) / rect.height;
-    var lon = center[0] + (fx - 0.5) * span;
-    var lat = center[1] - (fy - 0.5) * span * canvas.height / canvas.width;
-    $("ctl-lon").value = lon.toFixed(7);
-    $("ctl-lat").value = lat.toFixed(7);
-    log("sys", "位置 " + lon.toFixed(7) + ", " + lat.toFixed(7));
-    drawMap();
-  });
+  (function initMap() {
+    var sel = $("ctl-map-source");
+    if (sel) {
+      sel.value = mapState.source;
+      sel.addEventListener("change", function () {
+        mapState.source = sel.value; mapState.tileFail = 0;
+        try { localStorage.setItem("ctl-map-source", sel.value); } catch (e) {}
+        drawMap();
+      });
+    }
+    var canvas = $("ctl-map-canvas");
+    if (!canvas) return;
+    function zoomBy(d, ev) {
+      var old = mapState.zoom;
+      mapState.zoom = Math.max(3, Math.min(18, old + d));
+      if (mapState.zoom === old) return;
+      if (ev) { /* 以鼠标位置为锚缩放 */
+        var rect = canvas.getBoundingClientRect();
+        var fx = ev.clientX - rect.left, fy = ev.clientY - rect.top;
+        var center = toDisplay(mapCenterWgs()[0], mapCenterWgs()[1]);
+        var cPx = project(center[0], center[1], old);
+        var anchor = unproject(cPx[0] - rect.width / 2 + fx, cPx[1] - 460 / 2 + fy, old);
+        var aPx = project(anchor[0], anchor[1], mapState.zoom);
+        var newCenter = unproject(aPx[0] - fx + rect.width / 2, aPx[1] - fy + 460 / 2, mapState.zoom);
+        var wgs = fromDisplay(newCenter[0], newCenter[1]);
+        mapState.lon = wgs[0]; mapState.lat = wgs[1];
+        var f = $("ctl-map-follow"); if (f) f.checked = false;
+      }
+      drawMap();
+    }
+    canvas.addEventListener("wheel", function (ev) {
+      ev.preventDefault(); zoomBy(ev.deltaY < 0 ? 1 : -1, ev);
+    }, { passive: false });
+    canvas.addEventListener("pointerdown", function (ev) {
+      mapState.drag = { x: ev.clientX, y: ev.clientY }; mapState.moved = false;
+      canvas.setPointerCapture(ev.pointerId);
+    });
+    canvas.addEventListener("pointermove", function (ev) {
+      if (!mapState.drag) return;
+      var dx = ev.clientX - mapState.drag.x, dy = ev.clientY - mapState.drag.y;
+      if (Math.abs(dx) + Math.abs(dy) < 3) return;
+      mapState.moved = true;
+      var center = toDisplay(mapCenterWgs()[0], mapCenterWgs()[1]);
+      var cPx = project(center[0], center[1], mapState.zoom);
+      var nc = unproject(cPx[0] - dx, cPx[1] - dy, mapState.zoom);
+      var wgs = fromDisplay(nc[0], nc[1]);
+      mapState.lon = wgs[0]; mapState.lat = wgs[1];
+      mapState.drag = { x: ev.clientX, y: ev.clientY };
+      var f = $("ctl-map-follow"); if (f) f.checked = false;
+      drawMap();
+    });
+    canvas.addEventListener("pointerup", function (ev) {
+      var wasDrag = mapState.moved;
+      mapState.drag = null; mapState.moved = false;
+      if (wasDrag) return;
+      var rect = canvas.getBoundingClientRect();
+      var center = toDisplay(mapCenterWgs()[0], mapCenterWgs()[1]);
+      var cPx = project(center[0], center[1], mapState.zoom);
+      var disp = unproject(cPx[0] - rect.width / 2 + (ev.clientX - rect.left),
+        cPx[1] - 460 / 2 + (ev.clientY - rect.top), mapState.zoom);
+      var wgs = fromDisplay(disp[0], disp[1]);
+      $("ctl-lon").value = wgs[0].toFixed(7);
+      $("ctl-lat").value = wgs[1].toFixed(7);
+      var inp = $("ctl-pos-input"); if (inp) inp.checked = true;
+      log("sys", "地图选点 " + wgs[0].toFixed(7) + ", " + wgs[1].toFixed(7) + " 已回填 601 输入");
+      drawMap();
+    });
+    var zin = $("ctl-map-zoom-in"), zout = $("ctl-map-zoom-out");
+    if (zin) zin.addEventListener("click", function () { zoomBy(1); });
+    if (zout) zout.addEventListener("click", function () { zoomBy(-1); });
+    var clear = $("ctl-map-track-clear");
+    if (clear) clear.addEventListener("click", function () { mapState.track = []; drawMap(); });
+    var follow = $("ctl-map-follow");
+    if (follow) follow.addEventListener("change", drawMap);
+    window.addEventListener("resize", drawMap);
+  })();
 
 
   /* ---------- 截图控件: 预设频点/快捷行/挡位/罗盘 ---------- */

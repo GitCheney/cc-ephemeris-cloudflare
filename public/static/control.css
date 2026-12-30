@@ -97,7 +97,10 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .ctl-compass-w{left:12%;top:50%}.ctl-compass-nw{left:18%;top:20%}
 .ctl-compass b{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:58px;height:58px;border:2px solid var(--muted);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:17px;color:inherit;background:var(--sheet)}
 .ctl-compass-cap{text-align:center;font-weight:700;margin-top:2px}
-#ctl-map-canvas{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:var(--soft);cursor:crosshair;margin-top:6px}
+#ctl-map-canvas{display:block;width:100%;height:460px;border:1px solid var(--line);border-radius:8px;background:var(--soft);cursor:grab;margin-top:6px;touch-action:none}
+#ctl-map-canvas:active{cursor:grabbing}
+.ctl-map-bar{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap}
+.ctl-map-bar .ctl-note{margin:0}
 .ctl-log{max-height:220px;overflow-y:auto;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.6}
 .ctl-log div{border-bottom:1px dashed var(--line);padding:1px 0;overflow-wrap:anywhere}
 .ctl-log .is-tx{color:#1677ff}.ctl-log .is-err{color:var(--bad)}.ctl-log .is-sys{color:var(--muted)}
