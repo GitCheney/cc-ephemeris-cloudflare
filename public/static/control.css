@@ -306,11 +306,12 @@ button:disabled{opacity:.45;cursor:not-allowed}
 /* 设备类型下方详细频点 PRN: 默认折叠, 展开紧凑网格 */
 #ctl-freq-prn{margin-top:2px}
 #ctl-freq-prn>summary{padding:3px 0;font-weight:600}
-.ctl-prn-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 10px;margin:2px 0 4px;font-size:12px}
+.ctl-prn-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px 8px;margin:2px 0 4px;font-size:12px}
 .ctl-prn-cell{display:flex;gap:6px;align-items:baseline;min-width:0;padding:3px 7px;border:1px solid var(--line);border-radius:6px;background:var(--soft)}
 .ctl-prn-cell b{flex:none;white-space:nowrap;color:var(--muted)}
 .ctl-prn-cell b.is-eph-ok{color:#1a9e4b}
 .ctl-prn-cell b.is-eph-low{color:#d48806}
 .ctl-prn-cell b.is-eph-none{color:#e5484d}
 .ctl-prn-cell span{min-width:0;word-break:break-all}
-@media (max-width:560px){.ctl-prn-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
+@media (max-width:1100px){.ctl-prn-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:640px){.ctl-prn-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

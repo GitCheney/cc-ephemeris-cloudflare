@@ -627,7 +627,8 @@
     var norm = function (v) {
       if (!Array.isArray(v)) return null;
       return v.filter(function (x) { return x !== null && x !== "" && Number(x) !== 0; })
-        .map(function (x) { return String(x); });
+        .map(function (x) { return String(x); })
+        .sort(function (a, b) { return Number(a) - Number(b); }); /* PRN 从小到大 */
     };
     var from600 = state.hb ? norm(state.hb["a" + suffix + "PRN"]) : null;
     var info = state.freq789[suffix];
