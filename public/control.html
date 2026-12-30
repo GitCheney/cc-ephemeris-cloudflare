@@ -20,7 +20,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css?v=20261227">
 <link rel="stylesheet" href="/static/optics.css?v=20261230b">
-<link rel="stylesheet" href="/static/control.css?v=20261230p">
+<link rel="stylesheet" href="/static/control.css?v=20261230r">
 </head>
 <body class="control-page">
   <aside class="sidebar">
@@ -173,8 +173,12 @@
               <input id="ctl-time-input" type="datetime-local" step="1" aria-label="手动设置时间">
               <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-time-set" disabled>时间设置</button>
               <label class="ctl-check"><input type="checkbox" id="ctl-filecfg-check"> 配置文件使能 <span class="ctl-cur" id="ctl-filecfg-state">—</span></label>
-              <label class="ctl-check"><input type="checkbox" id="ctl-syncloc-check"> 同步定位使能</label>
+              <label class="ctl-check"><input type="checkbox" id="ctl-syncloc-check"> 同步定位使能 <span class="ctl-cur" id="ctl-syncloc-state">—</span></label>
+              <label>星历加注 <select id="ctl-ephload-system" aria-label="星历加注系统">
+                <option value="ALL" selected>全部四系统</option><option value="GPS">GPS</option><option value="BDS">北斗</option><option value="GLO">GLONASS</option><option value="GAL">Galileo</option>
+              </select></label>
               <label class="ctl-check"><input type="checkbox" id="ctl-ephload-check"> 星历加注使能 <span class="ctl-cur" id="ctl-ephload-state">—</span></label>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-query-config" disabled>查询配置</button>
             </div>
             <details><summary>设备管理（700网络/615心跳/708协议/605重启/常用开关）</summary>
               <div class="ctl-kv" id="ctl-device-info"></div>
@@ -318,15 +322,15 @@
               <span>运行状态</span><b class="ctl-green" id="ctl-p-run">—</b><span>发射状态</span><b class="ctl-blue" id="ctl-p-emit">信号关闭</b>
               <span>接收状态</span><b class="ctl-green" id="ctl-p-recv">—</b><span>告警状态</span><b class="ctl-orange" id="ctl-p-warn">—</b>
               <span>设备工作模式</span><b class="ctl-muted" id="ctl-p-mode">未知模式</b><span>设备朝向</span><b class="ctl-blue" id="ctl-p-heading">0°</b>
-              <span>驱离方向</span><b class="ctl-blue" id="ctl-p-expel">0°</b><span>功率挡位</span><b class="ctl-blue" id="ctl-p-power">一档 · 40 dB</b>
-              <span>速度挡位</span><b class="ctl-blue" id="ctl-p-speed">一档 · 5 m/s</b><span></span><b></b>
+              <span>驱离方向</span><b class="ctl-blue" id="ctl-p-expel">0°</b><span>功率挡位</span><b class="ctl-blue" id="ctl-p-power">—</b>
+              <span>速度挡位</span><b class="ctl-blue" id="ctl-p-speed">—</b><span></span><b></b>
             </div>
             <div class="ctl-kv" id="ctl-786-info"></div>
-            <div class="ctl-lockbar">
+            <div class="ctl-lockbar" id="ctl-lockbar">
               <span>⚠ <b>便携式诱骗控制已锁定</b><br><small>请先开启配置文件使能，设备确认后可操作。</small></span>
               <button class="ctl-btn-orange" type="button" data-need-conn id="ctl-lock-open" disabled>开启配置文件使能</button>
-              <button class="btn-ghost" type="button" id="ctl-open-config-tool">打开配置参数工具</button>
             </div>
+            <div class="ctl-row"><button class="btn-ghost" type="button" id="ctl-open-config-tool" aria-expanded="false" aria-controls="ctl-config-tool">打开配置参数工具</button></div>
             <div class="ctl-row ctl-fit-row ctl-port-mode-row"><span>诱骗模式</span>
               <button class="ctl-mode-btn is-active" type="button" data-lure="1">未知模式</button>
               <button class="ctl-mode-btn" type="button" data-lure="2">圆周/坠机</button>
@@ -340,15 +344,15 @@
                 <div class="ctl-row ctl-fit-row ctl-port-input-row"><label>设备朝向 <input id="ctl-portable-heading" type="number" value="0" min="0" max="360">°</label>
                   <label>驱离方向 <input id="ctl-heading-ctrl" type="number" value="200" min="0" max="360">°</label></div>
                 <div class="ctl-row ctl-fit-row ctl-gear-row"><span>速度挡位</span>
-                  <button class="ctl-gear" type="button" data-gear="speed,1">1<small>5m/s</small></button>
-                  <button class="ctl-gear" type="button" data-gear="speed,2">2<small>10m/s</small></button>
-                  <button class="ctl-gear" type="button" data-gear="speed,3">3<small>20m/s</small></button></div>
+                  <button class="ctl-gear" type="button" data-gear="speed,1">1<small data-gear-label="speed,1">—</small></button>
+                  <button class="ctl-gear" type="button" data-gear="speed,2">2<small data-gear-label="speed,2">—</small></button>
+                  <button class="ctl-gear" type="button" data-gear="speed,3">3<small data-gear-label="speed,3">—</small></button></div>
                 <div class="ctl-row ctl-fit-row ctl-gear-row"><span>功率挡位</span>
-                  <button class="ctl-gear" type="button" data-gear="power,1">1<small>40dB</small></button>
-                  <button class="ctl-gear" type="button" data-gear="power,2">2<small>30dB</small></button>
-                  <button class="ctl-gear" type="button" data-gear="power,3">3<small>20dB</small></button>
-                  <button class="ctl-gear" type="button" data-gear="power,4">4<small>10dB</small></button>
-                  <button class="ctl-gear" type="button" data-gear="power,5">5<small>0dB</small></button></div>
+                  <button class="ctl-gear" type="button" data-gear="power,1">1<small data-gear-label="power,1">—</small></button>
+                  <button class="ctl-gear" type="button" data-gear="power,2">2<small data-gear-label="power,2">—</small></button>
+                  <button class="ctl-gear" type="button" data-gear="power,3">3<small data-gear-label="power,3">—</small></button>
+                  <button class="ctl-gear" type="button" data-gear="power,4">4<small data-gear-label="power,4">—</small></button>
+                  <button class="ctl-gear" type="button" data-gear="power,5">5<small data-gear-label="power,5">—</small></button></div>
                 <div class="ctl-row ctl-fit-row ctl-port-freq-row"><span>发射频点</span>
                   <button class="ctl-mode-btn" type="button" data-need-conn data-preset="all" disabled>全频点</button>
                   <button class="ctl-mode-btn" type="button" data-need-conn data-preset="g12" disabled>1.2G</button>
@@ -364,6 +368,73 @@
               </div>
               <div class="ctl-compass-cap ctl-blue" id="ctl-compass-cap">0° 正北方向</div></div>
             </div>
+
+            <section class="ctl-config-tool" id="ctl-config-tool" hidden aria-label="配置参数工具">
+              <div class="ctl-row ctl-config-top">
+                <button class="btn ctl-btn-blue" type="button" data-need-conn id="cfgtool-query" disabled>查询配置参数</button>
+                <button class="btn ctl-btn-blue" type="button" id="cfgtool-import">导入参数</button>
+                <button class="btn ctl-btn-blue" type="button" data-need-conn id="cfgtool-query-nofly" disabled>查询禁飞区</button>
+                <button class="btn ctl-btn-blue" type="button" id="cfgtool-import-nofly">导入禁飞区</button>
+                <button class="btn ctl-btn-blue" type="button" id="cfgtool-reset">重置输入</button>
+                <button class="btn-ghost" type="button" id="cfgtool-back">返回便携式诱骗控制</button>
+                <span class="ctl-config-status" id="cfgtool-status">—</span>
+              </div>
+              <div class="ctl-config-tabs">
+                <button type="button" class="is-active" data-cfgtool-tab="params">参数配置</button>
+                <button type="button" data-cfgtool-tab="nofly">导入 / 禁飞区</button>
+              </div>
+              <div data-cfgtool-page="params">
+                <div class="ctl-config-grid">
+                  <fieldset><legend>功率范围档位</legend>
+                    <table class="ctl-config-table"><thead><tr><th>档位</th><th>通道延时(ns)</th><th>当前值</th><th>功率衰减(dB)</th><th>当前值</th><th>递推距离(Km)</th><th>当前值</th></tr></thead>
+                    <tbody><tr><td>1</td><td><input id="cfgtool-delay-1" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="chn_delay[1]">—</td><td><input id="cfgtool-atten-1" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="power_atten[1]">—</td><td><input id="cfgtool-dist-1" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="out_dist[1]">—</td></tr>
+<tr><td>2</td><td><input id="cfgtool-delay-2" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="chn_delay[2]">—</td><td><input id="cfgtool-atten-2" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="power_atten[2]">—</td><td><input id="cfgtool-dist-2" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="out_dist[2]">—</td></tr>
+<tr><td>3</td><td><input id="cfgtool-delay-3" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="chn_delay[3]">—</td><td><input id="cfgtool-atten-3" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="power_atten[3]">—</td><td><input id="cfgtool-dist-3" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="out_dist[3]">—</td></tr>
+<tr><td>4</td><td><input id="cfgtool-delay-4" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="chn_delay[4]">—</td><td><input id="cfgtool-atten-4" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="power_atten[4]">—</td><td><input id="cfgtool-dist-4" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="out_dist[4]">—</td></tr>
+<tr><td>5</td><td><input id="cfgtool-delay-5" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="chn_delay[5]">—</td><td><input id="cfgtool-atten-5" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="power_atten[5]">—</td><td><input id="cfgtool-dist-5" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="out_dist[5]">—</td></tr>
+</tbody></table>
+                    <button class="btn ctl-btn-blue ctl-config-write" type="button" data-need-conn id="cfgtool-write-range" disabled>写入并查询</button>
+                  </fieldset>
+                  <fieldset><legend>速度档位</legend>
+                    <table class="ctl-config-table"><thead><tr><th>档位</th><th>速度参数值(m/s)</th><th>当前值</th></tr></thead>
+                    <tbody><tr><td>1</td><td><input id="cfgtool-speed-1" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="sharp_speed[1]">—</td></tr>
+<tr><td>2</td><td><input id="cfgtool-speed-2" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="sharp_speed[2]">—</td></tr>
+<tr><td>3</td><td><input id="cfgtool-speed-3" type="number" step="any"></td><td class="ctl-cfg-cur" data-cfg-cur="sharp_speed[3]">—</td></tr>
+</tbody></table>
+                    <button class="btn ctl-btn-blue ctl-config-write" type="button" data-need-conn id="cfgtool-write-speed" disabled>写入并查询</button>
+                  </fieldset>
+                  <fieldset><legend>坠机模式参数</legend>
+                    <div class="ctl-config-kv">
+                      <span>圆周半径(R)</span><input id="cfgtool-radius" type="number" step="any"><b data-cfg-cur="radius">—</b>
+                      <span>偏移距离(Km)</span><input id="cfgtool-shift-dist" type="number" step="any"><b data-cfg-cur="shift_dist">—</b>
+                      <span>偏移方位(°)</span><input id="cfgtool-shift-dir" type="number" step="any"><b data-cfg-cur="shift_dir">—</b>
+                      <span>方向(0 顺 / 1 逆)</span><input id="cfgtool-dir" type="number" min="0" max="1"><b data-cfg-cur="dir">—</b>
+                      <span>高度递增值(m)</span><input id="cfgtool-user-alt" type="number" step="any"><b data-cfg-cur="user_alt">—</b>
+                    </div>
+                    <button class="btn ctl-btn-blue ctl-config-write" type="button" data-need-conn id="cfgtool-write-circle" disabled>写入并查询</button>
+                  </fieldset>
+                </div>
+                <fieldset class="ctl-config-switch"><legend>配置开关</legend>
+                  <span>配置文件状态</span>
+                  <select id="cfgtool-file"><option>True</option><option>False</option></select>
+                  <b id="cfgtool-file-cur">—</b>
+                  <span>自动刷新位置状态</span>
+                  <select id="cfgtool-auto"><option>True</option><option>False</option></select>
+                  <b id="cfgtool-auto-cur">—</b>
+                  <button class="btn ctl-btn-blue" type="button" data-need-conn id="cfgtool-switch-query" disabled>查询</button>
+                  <button class="btn ctl-btn-blue" type="button" data-need-conn id="cfgtool-switch-write" disabled>写入</button>
+                </fieldset>
+              </div>
+              <div data-cfgtool-page="nofly" hidden>
+                <label class="ctl-config-nofly">禁飞区坐标（经度, 纬度, 高度，一行一个）
+                  <textarea id="cfgtool-nofly-list" rows="6" spellcheck="false"></textarea></label>
+                <div class="ctl-row">
+                  <button class="btn ctl-btn-blue" type="button" data-need-conn id="cfgtool-nofly-add" disabled>写入禁飞区</button>
+                  <button class="btn-ghost" type="button" data-need-conn id="cfgtool-nofly-del" disabled>删除禁飞区</button>
+                  <span class="ctl-cur" id="cfgtool-nofly-count">—</span>
+                </div>
+              </div>
+            </section>
             <details><summary>便携参数明细（625/702）</summary>
               <div class="ctl-row">
                 <label>诱骗模式 <select id="ctl-lure-ctrl">
@@ -384,7 +455,7 @@
                 <label>3 <input id="ctl-sharp-3" type="number" step="any"></label>
                 <button class="btn-ghost" type="button" data-need-conn id="ctl-702-config" disabled>配置开关702</button>
                 <button class="btn-ghost" type="button" data-need-conn id="ctl-702-speed" disabled>速度档位702</button>
-                <button class="btn-ghost" type="button" data-need-conn id="ctl-737-config" disabled>查询737</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-737-config" disabled>查询配置</button>
               </div>
               <div class="ctl-kv" id="ctl-787-info"></div>
             </details>
@@ -411,6 +482,6 @@
       </section>
     </main>
   </div>
-<script src="/static/control.js?v=20261230p"></script>
+<script src="/static/control.js?v=20261230r"></script>
 </body>
 </html>
