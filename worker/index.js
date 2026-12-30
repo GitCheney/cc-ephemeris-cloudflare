@@ -57,6 +57,7 @@ const PAGE_FILES = {
   "/map": "/map.html",
   "/valid": "/valid.html",
   "/b4": "/b4.html",
+  "/control": "/control.html",
   "/b4-app": "/b4-app.html",
   "/api-docs": "/api.html",
 };
@@ -774,13 +775,14 @@ async function handleRequest(request, env) {
     }
 
     // 页面: 转发 assets 静态文件 (/valid?download=1 为 JSON 下载)
-    // B4 协议页面由后台开关控制 (默认显示): 隐藏时 /b4 与应用入口
-    // /b4-app 返回 404, 其余页面侧边栏入口一并剥离; 每次请求读
+    // B4 协议页面由后台开关控制 (默认显示): 隐藏时 /b4、应用入口
+    // /b4-app 与设备控制 /control 返回 404, 其余页面侧边栏入口
+    // (data-b4-nav 组含 B4 协议 + 设备控制) 一并剥离; 每次请求读
     // D1 开关, 切换即时生效。页面响应不缓存, 避免开关延迟。
     if (path in PAGE_FILES && !(path === "/valid" && truthy(q.get("download")))) {
       if (!env.ASSETS) return jsonResponse({ detail: "assets 未绑定" }, 503);
       const b4Visible = await b4PageVisible(env);
-      if (!b4Visible && (path === "/b4" || path === "/b4-app")) {
+      if (!b4Visible && (path === "/b4" || path === "/b4-app" || path === "/control")) {
         return jsonResponse({ detail: "not found", path }, 404);
       }
       const assetUrl = new URL(PAGE_FILES[path], url.origin);

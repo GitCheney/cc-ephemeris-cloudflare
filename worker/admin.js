@@ -32,6 +32,7 @@ const PAGES = {
   "/map": "卫星地图",
   "/orbit": "三维地球",
   "/b4": "B4 协议",
+  "/control": "设备控制",
   "/api-docs": "API 接口",
 };
 const API_ROUTES = new Set([
@@ -520,7 +521,7 @@ async function dashboardPage(report, env, token) {
     </div>
     <section class="glass" aria-label="页面显示">
       <div class="row">
-        <div><strong>B4 协议页面 · ${b4Visible ? "显示中" : "已隐藏"}</strong><p>控制侧边栏「B4 协议」入口与 /b4 页面是否对外显示，切换后即时生效。</p></div>
+        <div><strong>B4 协议页面 · ${b4Visible ? "显示中" : "已隐藏"}</strong><p>控制侧边栏「B4 协议」「设备控制」入口与 /b4、/control 页面是否对外显示，切换后即时生效。</p></div>
         <form action="/admin/features/b4" method="post">
           <input type="hidden" name="issued" value="${b4Issued}">
           <input type="hidden" name="signature" value="${b4Signature}">
