@@ -121,7 +121,7 @@ await runScheduled(bj("2026-12-30 10:02:00"));
 ok(events("brdc_last").length === 1, "brdc 变化写事件");
 ok(events("brdc_last")[0].last_modified === bj("2026-12-30 10:01:53"), "事件记源站更新时刻");
 ok(events("brdc_last")[0].etag === '"brdc-v2"' && events("brdc_last")[0].size === 1847000, "事件记 ETag 与大小");
-ok(events("wrd_r").length === 0 && headCounts.wrd_r === 1, "其余源非 5 分钟不检测");
+ok(events("wrd_r").length === 0 && headCounts.wrd_r === 2, "其余源非 5 分钟不检测 (10:00 监测+独立记录各 1 次)");
 
 // 3. 10:05 其余源到期检测: wrd_r 已变写事件, 其余不变不写; brdc 不变不写
 await runScheduled(bj("2026-12-30 10:05:00"));
@@ -214,8 +214,39 @@ try {
     "延迟散点图含超 7 分钟标记");
   ok(html.includes("2026-12-30 10:01:53") && html.includes("brdc-v4"),
     "事件表含源站更新时刻与 ETag");
+  // 最近检测状态: brdc 11:08 正常含指纹; wrd_r 10:20 检测失败
+  // 且已停滞, 页面须标明以区分没变化与没检测到
+  ok(html.includes("最近检测 2026-12-30 11:08:00")
+    && html.includes("状态 正常 (HTTP 200)")
+    && html.includes("最近指纹"), "监测页显示最近检测时刻/状态/指纹");
+  ok(html.includes("最近检测 2026-12-30 10:20:00")
+    && html.includes("状态 失败") && html.includes("检测已停滞"),
+    "监测页标明检测失败与停滞");
 } finally {
   Date.now = realNow;
+}
+
+// 8. 监测采集失败记 console.error, 不静默吞 (D1 故障模拟)
+{
+  const errors = [];
+  const origError = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  try {
+    const brokenEnv = { ...env, DB: {
+      prepare() { throw new Error("d1 down"); },
+      async batch() { throw new Error("d1 down"); },
+    } };
+    Date.now = () => bj("2026-12-30 11:15:00") * 1000;
+    const waits = [];
+    await worker.scheduled(
+      { cron: "* * * * *", scheduledTime: bj("2026-12-30 11:15:00") * 1000 },
+      brokenEnv, { waitUntil: (p) => waits.push(p) });
+    await Promise.all(waits);
+  } finally {
+    console.error = origError;
+    Date.now = realNow;
+  }
+  ok(errors.some((e) => e.includes("[monitor]")), "监测失败记 console.error 日志");
 }
 
 console.log(`\n全部 ${passed} 项断言通过`);

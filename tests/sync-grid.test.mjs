@@ -108,17 +108,34 @@ async function runScheduled(worker, env, nowUnix) {
 let passed = 0;
 function ok(name) { passed += 1; console.log(`ok - ${name}`); }
 
-// 1. 窗口外不触发: 刻钟当分钟、刻钟后 8/14 分钟 (指纹已变化也不触发)
+// 1. 刻钟当分钟不触发; 刻钟后 8..14 分钟为补触发区: 本窗口
+// 已 dispatch 记录时不重复, 强制点被错过 (无本窗口记录且快照
+// 未落地) 时补触发, 本窗口已有新快照且指纹未变时不补。
 {
   const worker = await freshWorker();
   headEtag = '"etag-new"'; headOk = true; dispatchOk = true;
   const env = makeEnv(bj("2026-12-30 10:02:00"),
     stateJson('"etag-old"', "2026-12-30 10:01:00", "2026-12-30 10:00:00"));
-  for (const now of ["2026-12-30 10:15:00", "2026-12-30 10:23:00",
-    "2026-12-30 10:29:00"]) {
-    assert.equal(await runScheduled(worker, env, bj(now)), 0, now);
-  }
-  ok("窗口外不触发 (刻钟当分钟/+8/+14)");
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:15:00")), 0);
+  // +8 补触发 (窗口内 Cron 漏触发/强制点 dispatch 失败的兜底)
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:23:00")), 1);
+  // 补触发已记录本窗口, +14 不重复
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:29:00")), 0);
+  ok("刻钟当分钟不触发, +8 补触发, 同窗口不重复");
+}
+{
+  // 本窗口已有新快照 (备份 schedule 已同步) 且指纹未变:
+  // +7 强制点与补触发区都不重复同步
+  const worker = await freshWorker();
+  headEtag = '"etag-same"'; headOk = true; dispatchOk = true;
+  const env = makeEnv(bj("2026-12-30 10:18:00"),
+    stateJson('"etag-same"', "2026-12-30 10:01:00", "2026-12-30 10:00:00"));
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:22:00")), 0);
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:24:00")), 0);
+  // 快照后源站又更新 (指纹变化): 仍触发
+  headEtag = '"etag-newer"';
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:25:00")), 1);
+  ok("本窗口已有新快照不重复强制, 指纹再变仍触发");
 }
 
 // 2. ETag 变化: 刻钟后 1 分钟立即触发, 同窗口后续分钟不重复
