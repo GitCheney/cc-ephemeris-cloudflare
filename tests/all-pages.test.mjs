@@ -181,8 +181,9 @@ ok(ctlHtml.includes('id="ctl-map-source"') && ctlHtml.includes('id="ctl-map-foll
   ctlJs.includes("haversineM") && ctlJs.includes("simuSpeedText") && ctlJs.includes('" m/s ("') && ctlJs.includes("mapState.speed * 3.6") && ctlJs.includes('" km/h)"') && ctlJs.includes('points.push(["\u8f93\u5165\u4f4d\u7f6e", numOf("ctl-lon"), numOf("ctl-lat"), "#0969da"])') && ctlJs.includes("posInputEl.checked") && ctlJs.includes("arc(xy[0], xy[1], 6,") &&
   ctlJs.includes('ctx.strokeStyle = "#ff0000"') && ctlJs.includes('ctx.fillStyle = "#ff0000"') &&
   ctlJs.includes('fmtNum(hbNum(state.hb, "dbSimuAlt"))') && ctlJs.includes("lines.forEach") &&
+  ctlJs.includes("mapState.speed = v < 0.05 ? 0 : v") && !ctlJs.includes("mapState.speed * 0.5") &&
   ctlJs.includes("已回填 601 输入"),
-  "位置地图免费瓦片高德OSM-CARTO双标记轨迹纯红圆点与红线限长点击回填601模拟位置两行经纬高度与速度双单位m/s与km/h输入位置标记仅勾选输入时显示");
+  "位置地图免费瓦片高德OSM-CARTO双标记轨迹纯红圆点与红线限长点击回填601模拟位置两行经纬高度与速度双单位m/s与km/h输入位置标记仅勾选输入时显示模拟速度相邻不同位置距离除真实时间差不平滑同位置重渲染不算零速样本");
 const opticsCss = readFileSync(pub("/static/optics.css"), "utf8");
 ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::-webkit-scrollbar"),
   "侧边栏无滚动条");
