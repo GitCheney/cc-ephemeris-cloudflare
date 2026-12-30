@@ -48,7 +48,7 @@
     checked: {}, attenIn: {}, delayIn: {},
     ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null, activeTab: "common", q736Timer: null,
     q739Timer: null, q739Delay: null, p786At: 0, emitSince: 0, pending602: null, emit625: null, emitBoth602: false,
-    autoLocal: null, devInfo: {}, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
+    autoLocal: null, sportPending: null, devInfo: {}, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
   };
 
   /* ---------- 日志 ---------- */
@@ -419,6 +419,7 @@
         state.devInfo = {}; renderDevInfo();
         queryDevInfo(); // 631 查 SN/版本/授权 681, 无反馈自动重试
         setTimeout(function () { queryConfigParams(); }, 800); // 连接成功后主动查一次 737 配置文件参数
+        setTimeout(querySportMode, 1200); // 连接后查一次 743 运动模式真实状态
         start739Loop(); // 连接后循环查 739 剩余频点信息 (5 s)
       } else if (msg.type.indexOf("search") === 0) {
         handleSearchMsg(msg);
@@ -817,8 +818,7 @@
       var f = cb.dataset.quickSw.split(",")[1];
       if (document.activeElement !== cb) cb.checked = hbNum(d, f) === 1;
     });
-    var sportCb = $("ctl-sport-check");
-    if (sportCb && document.activeElement !== sportCb) sportCb.checked = hbNum(d, "iSportModeSw") === 1;
+    applySportState(hbNum(d, "iSportModeSw")); // 两处运动模式复选框以 600 iSportModeSw 真实回填
     setText("ctl-cur-acc", fmtNum(hbNum(d,"fAccSpeedVal"))+" m/s\u00b2");
     setText("ctl-cur-acc-head", hbNum(d,"fAccSpeedHead")===null?"—":fmtNum(hbNum(d,"fAccSpeedHead"))+"\u00b0");
     setText("ctl-cur-cir-dir", hbNum(d,"iCirRotDir")===null?"—":hbNum(d,"iCirRotDir")===1?"逆时针":"顺时针");
@@ -1083,6 +1083,30 @@
       if (j.sMASK) $("ctl-net-mask").value = j.sMASK;
       if (j.sGATEWAY || j.sGATE) $("ctl-net-gate").value = j.sGATEWAY || j.sGATE;
       log("sys", "682 网络配置已回填");
+    } else if (parsed.code === "793") {
+      /* 查询运行模式反馈: iSportModeSwSta + fHeadMoveAngle/iCircleMoveDir 互斥回传 */
+      if ("iSportModeSwSta" in j) {
+        state.sportPending = null;
+        applySportState(numVal(j.iSportModeSwSta), true);
+      }
+      if (numVal(j.fHeadMoveAngle) !== null) {
+        $("ctl-sport-mode").value = "line";
+        $("ctl-cur-sport-angle").textContent = fmtNum(numVal(j.fHeadMoveAngle)) + "\u00b0";
+        if (document.activeElement !== $("ctl-sport-angle")) $("ctl-sport-angle").value = numVal(j.fHeadMoveAngle);
+      }
+      if (numVal(j.iCircleMoveDir) !== null) {
+        $("ctl-sport-mode").value = "circle";
+        $("ctl-sport-circle-dir").value = numVal(j.iCircleMoveDir) === 1 ? "1" : "0";
+        $("ctl-cur-sport-dir").textContent = numVal(j.iCircleMoveDir) === 1 ? "逆时针" : "顺时针";
+      }
+      log("sys", "793 运动模式状态已回填");
+    } else if (parsed.code === "754") {
+      /* 704 反馈: 成功查 793 确认, 失败/不支持回滚勾选到 600 状态 */
+      if (iStateNum === 1) setTimeout(querySportMode, 300);
+      else if (iStateNum === 0 || iStateNum === 2) {
+        state.sportPending = null;
+        applySportState(state.hb ? hbNum(state.hb, "iSportModeSw") : 0, true);
+      }
     } else     if (parsed.code === "786") {
       var run = { 0: "未知", 1: "正在初始化", 2: "初始化完成" };
       var emit = { 0: "信号关闭", 1: "干扰信号发射", 2: "诱骗信号发射" };
@@ -1441,25 +1465,55 @@
   function stopVert() {
     if (state.vertTimer) { clearInterval(state.vertTimer); state.vertTimer = null; }
   }
-  /* 新运动模式: 704 同时带角度/方向 (fHeadMoveAngle 与 iCircleMoveDir 互斥) */
+  /* 新运动模式 (704 设置运动模式开关): 协议字段 iSwitchSportMode
+   * (0 关/1 开) + fHeadMoveAngle (直线角度 0~360°) 或
+   * iCircleMoveDir (圆周方向 0 顺/1 逆), 后两者互斥, 无单独模式
+   * 类型字段, 模式由所带参数区分。开启必须一帧同时带开关+模式
+   * 参数, 单发 iSwitchSportMode:1 设备不认; 关闭只发开关 0。
+   * 状态以 600 iSportModeSw (0 关/1 开/2 不支持) 与 743->793
+   * 查询回填为准; 下发后 4 s 内 600 未跟上时保持勾选不闪回。 */
+  function setSportChecks(on, unsupported) {
+    ["ctl-sport-check", "ctl-newsport-check"].forEach(function (id) {
+      var cb = $(id); if (!cb) return;
+      cb.checked = !!on; cb.disabled = !!unsupported;
+      cb.title = unsupported ? "设备不支持运动模式（600 iSportModeSw=2）" : "";
+    });
+  }
+  function applySportState(sw, force) {
+    if (sw === null || sw === undefined || !isFinite(sw)) return;
+    var p = state.sportPending;
+    if (p && !force) {
+      if (sw === p.expected) state.sportPending = null;
+      else if (Date.now() - p.at < 4000) { setSportChecks(p.expected === 1); return; }
+      else state.sportPending = null; // 超时未跟上, 以设备真实状态为准
+    }
+    setSportChecks(sw === 1, sw === 2);
+  }
+  function querySportMode() { if (state.ready) send("743", {}); }
   function send704(on) {
     var payload = { iSwitchSportMode: on ? 1 : 0 };
     if (on) {
-      var circleDir = $("ctl-sport-circle-dir").value;
-      if (circleDir !== "") payload.iCircleMoveDir = Number(circleDir);
-      else {
+      if ($("ctl-sport-mode").value === "circle") {
+        payload.iCircleMoveDir = Number($("ctl-sport-circle-dir").value) === 1 ? 1 : 0;
+      } else {
         var angle = numOf("ctl-sport-angle");
         if (angle === null || angle < 0 || angle > 360) { log("err", "未发送 704：直线运动角度须为 0~360°"); return false; }
         payload.fHeadMoveAngle = angle;
       }
     }
     if (!send("704", payload)) return false;
-    /* 状态位只显示 600 真实回填 (初速方向/圆周方向), 下发后不乐观覆盖 */
+    state.sportPending = { expected: on ? 1 : 0, at: Date.now() };
+    setSportChecks(on);
+    setTimeout(querySportMode, 600); // 743 查 793 真实状态回填
     return true;
   }
-  $("ctl-704-apply").addEventListener("click", function () {
-    var on = Number($("ctl-sport-mode").value) === 1;
-    if (send704(on)) { $("ctl-sport-check").checked = on; $("ctl-newsport-check").checked = on; }
+  /* 设置按钮: 按所选模式+参数开启 (一帧带齐); 关闭取消勾选即可 */
+  $("ctl-704-apply").addEventListener("click", function () { send704(true); });
+  /* 已开启时改模式/方向/角度, 立即按新模式+参数重发 704 */
+  ["ctl-sport-mode", "ctl-sport-circle-dir", "ctl-sport-angle"].forEach(function (id) {
+    $(id).addEventListener("change", function () {
+      if ($("ctl-newsport-check").checked) send704(true);
+    });
   });
   $("ctl-709-apply").addEventListener("click", function () {
     send("709", { iDecepMode: Number($("ctl-decep-mode").value) });
@@ -1669,15 +1723,15 @@
       if(!send(parts[0],payload,cb.checked&&parts[0]==="614"?"确认打开上电自动发射（614）？":null)) cb.checked=!cb.checked;
     });
   });
-  $("ctl-sport-check").addEventListener("change", function(){
-    $("ctl-sport-mode").value=this.checked?"1":"0";
-    $("ctl-newsport-check").checked=this.checked;
-    if(!send704(this.checked)) { this.checked=!this.checked; $("ctl-newsport-check").checked=this.checked; }
-  });
-  $("ctl-newsport-check").addEventListener("change", function(){
-    $("ctl-sport-mode").value=this.checked?"1":"0";
-    $("ctl-sport-check").checked=this.checked;
-    if(!send704(this.checked)) { this.checked=!this.checked; $("ctl-sport-check").checked=this.checked; }
+  /* 两处运动模式复选框同义: 勾选一帧带开关+模式+参数开启,
+   * 取消只发关闭; 发送失败回滚到 600 真实状态 */
+  ["ctl-sport-check", "ctl-newsport-check"].forEach(function (id) {
+    $(id).addEventListener("change", function () {
+      if (!send704(this.checked)) {
+        state.sportPending = null;
+        applySportState(state.hb ? hbNum(state.hb, "iSportModeSw") : 0, true);
+      }
+    });
   });
   $("ctl-filecfg-check").addEventListener("change", function(){
     if(!send("702",{Config:"[file_cfg_sw = "+(this.checked?1:0)+"]"})) { this.checked=!this.checked; return; }
@@ -1905,12 +1959,24 @@
       if (m) pts[Number(m[1])] = String(j[k]);
     });
     if (pts.length || "NoFlyPointNum" in j) {
+      var prevNoFly = state.noFlyPoints.join("\n");
       state.noFlyPoints = pts.filter(Boolean).map(function (v) {
         var a = v.split(",").map(function (x) { return x.trim(); });
-        return a.length >= 3 ? [a[1], a[0], a[2]].join(", ") : v; // 787 为纬度,经度,高度 -> 显示经度,纬度,高度
+        if (a.length < 3) return v;
+        // 协议示例 point[0]="39.910292, 116.413390, 200.123" 为纬度,经度,高度;
+        // 按量级判序: 首值 |x|<=90 且次值 |x|>90 时交换为经度,纬度,高度, 已是经度在前则不换
+        return Math.abs(Number(a[0])) <= 90 && Math.abs(Number(a[1])) > 90
+          ? [a[1], a[0], a[2]].join(", ") : a.slice(0, 3).join(", ");
       });
       $("cfgtool-nofly-count").textContent = state.noFlyPoints.length + " 个禁飞区";
-      if (state.pendingNoFlyImport) { state.pendingNoFlyImport = false; importNoFly(); }
+      // 查询即显示: 文本框为空或仍是上次查询结果时直接填入; 用户已编辑则不覆盖,
+      // 点「查询禁飞区/导入禁飞区」(pendingNoFlyImport) 时强制刷新
+      var listEl = $("cfgtool-nofly-list");
+      if (state.pendingNoFlyImport || !listEl.value.trim() || listEl.value === prevNoFly) {
+        state.pendingNoFlyImport = false;
+        listEl.value = state.noFlyPoints.join("\n");
+        setCfgToolStatus(state.noFlyPoints.length ? "禁飞区查询成功" : "无禁飞区");
+      }
     }
     if (state.pendingCfgImport) { state.pendingCfgImport = false; importConfigParams(); }
     setCfgToolStatus("配置参数查询成功");
@@ -1960,6 +2026,7 @@
   });
   function queryNoFly(manual) {
     if (!state.ready) { if (manual) log("err", "未连接，未查询禁飞区"); return; }
+    state.pendingNoFlyImport = true; // 787 回包后填入文本框显示
     send("737", { iNoFlyParmRequest: 1 });
     setCfgToolStatus("禁飞区查询中");
   }
@@ -2157,7 +2224,8 @@
     });
     var es = $("ctl-ephload-state"); if (es) es.textContent = "—";
     state.fileCfg = null; state.autoLocal = null; state.config787 = {}; state.p786At = 0;
-    state.pending602 = null; state.emit625 = null; state.emitBoth602 = false; state.emitSince = 0;
+    state.pending602 = null; state.emit625 = null; state.emitBoth602 = false; state.emitSince = 0; state.sportPending = null;
+    setSportChecks(false);
     ["ctl-emit-sec", "ctl-emit-sec2"].forEach(function (id) { var el = $(id); if (el) el.textContent = "0秒"; });
     ["ctl-filecfg-state", "ctl-syncloc-state", "ctl-p-speed", "ctl-p-power"].forEach(function (id) {
       var el = $(id); if (el) el.textContent = "—";
