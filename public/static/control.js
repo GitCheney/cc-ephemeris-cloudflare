@@ -1,0 +1,1058 @@
+/* 设备控制页 (/control)
+ * 桥接连接方式与 B4 协议页一致: 浏览器经 WebSocket 连本地桥接
+ * ws://127.0.0.1:8765, 桥接代发/代收 UDP; connect 后 ready 回报
+ * localIp 与实际绑定接收端口, 页面发 619 登录 {sIP,iPort} 并每
+ * 15 秒重发保活, 状态来自桥接转发的 600 心跳 (只认已连接设备 IP)。
+ * 控制帧格式: FF + 4 位十进制体长 (JSON 体 UTF-8 字节数) + 3 位
+ * 命令号 + JSON 体。字段/枚举均按 B4 协议命令定义, 无对应命令的
+ * 控件在页面上标注未实现/禁用, 不编造字段。 */
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* 频点位图顺序: 600 iDevType / iFreqSwitchSta、625
+   * iSwitchEmitAsType、628 iFreqSignalEn 共用同一 Bit 序;
+   * suffix 为 602 iSwitch* / 603 fAtten* / 604 fDelay* /
+   * 739 iFreqInfoReq* 的字段后缀。 */
+  var FREQS = [
+    ["GPS-L1", "L1"], ["BDS-B1I", "B1I"], ["GLO-G1", "G1"], ["GAL-E1", "E1"],
+    ["GPS-L2", "L2"], ["GLO-G2", "G2"], ["GPS-L5", "L5"], ["BDS-B2I", "B2I"],
+    ["BDS-B3I", "B3I"], ["BDS-B1C", "B1C"], ["GAL-E5A", "E5A"], ["GAL-E5B", "E5B"],
+    ["BDS-B2A", "B2A"], ["BDS-B2B", "B2B"], ["GAL-E6", "E6"], ["GLO-G3", "G3"],
+    ["NAVIC-L5", "NAVICL5"], ["QZSS-L1CA", "QZSSL1CA"], ["QZSS-L1C", "QZSSL1C"],
+    ["QZSS-L2C", "QZSSL2C"], ["QZSS-L5", "QZSSL5"], ["GPS-L1C", "L1C"],
+    ["NAVIC-S", "NAVICS"], ["NAVIC-L1", "NAVICL1"], ["GLO-L1OC", "GLOL1OC"],
+    ["GLO-L2OC", "GLOL2OC"], ["GPS-L1P", "GPSL1P"], ["GPS-L2P", "GPSL2P"],
+  ];
+  var FIRST4 = ["L1", "B1I", "G1", "E1"]; // 600 内含明细的 4 个 1 频点
+  var SYS_STA = { 0: "初始化完成", 1: "设备准备中", 2: "设备准备就绪", 3: "发射中，未进入整点授时", 4: "预留", 5: "发射中，进入整点授时" };
+  var OCXO_STA = { 0: "预热", 1: "失锁", 2: "跟踪", 3: "锁定", 4: "保持" };
+  var EMIT_BITS = [[0, "诱骗"], [1, "干扰"], [2, "单载波"], [7, "自适应检测关闭发射"]];
+  var PROTOCOL_TYPE = { 0: "B2 多频点", 1: "B2 4 频点", 2: "B1 多频点", 3: "B1 4 频点", 4: "B4 协议" };
+
+  var state = {
+    ws: null, ready: false, connecting: false, host: "", localIp: "",
+    boundRecv: 9098, loginFrame: "", resendTimer: null, loginAt: 0,
+    hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
+    checked: {}, checked628: {}, attenIn: {}, delayIn: {},
+  };
+
+  /* ---------- 日志 ---------- */
+  var logBox = $("ctl-log");
+  function log(dir, text) {
+    var line = document.createElement("div");
+    line.className = "is-" + dir;
+    line.textContent = new Date().toLocaleTimeString("zh-CN", { hour12: false }) +
+      " " + dir.toUpperCase() + " " + text;
+    logBox.appendChild(line);
+    while (logBox.children.length > 200) logBox.removeChild(logBox.firstChild);
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+  $("ctl-log-clear").addEventListener("click", function () { logBox.textContent = ""; });
+  $("ctl-log-copy").addEventListener("click", function () {
+    var text = Array.prototype.map.call(logBox.children, function (n) { return n.textContent; }).join("\n");
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(
+      function () { log("sys", "日志已复制"); },
+      function () { log("err", "复制日志失败"); });
+  });
+
+  /* ---------- 组帧 / 发送 ---------- */
+  function buildFrame(code, payload) {
+    var body = JSON.stringify(payload);
+    var len = new TextEncoder().encode(body).length;
+    return "FF" + String(len).padStart(4, "0") + code + body;
+  }
+  function parseFrame(frame) {
+    var m = /^FF(\d{4})(\d{3})([\s\S]*)$/.exec(String(frame).trim());
+    if (!m) return null;
+    var json = null;
+    try {
+      var v = JSON.parse(m[3]);
+      if (v && typeof v === "object" && !Array.isArray(v)) json = v;
+    } catch (e) { /* 非 JSON 体只显示原始帧 */ }
+    return { code: m[2], body: m[3], json: json };
+  }
+  /* 发射类操作 confirm 确认后再发; 未连接一律拦截并提示。 */
+  function send(code, payload, confirmMsg) {
+    if (!state.ready || !state.ws || state.ws.readyState !== WebSocket.OPEN) {
+      log("err", "未连接设备，未发送 " + code + "：请先连接本地桥接");
+      return false;
+    }
+    var frame = buildFrame(code, payload);
+    if (confirmMsg && !window.confirm(confirmMsg + "\n\n将发送：" + frame)) {
+      log("sys", "已取消发送 " + code);
+      return false;
+    }
+    state.ws.send(JSON.stringify({ type: "send", frame: frame }));
+    log("tx", frame);
+    return true;
+  }
+  function numOf(id) {
+    var v = $(id).value.trim();
+    if (v === "") return null;
+    var n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  function needNums(ids) {
+    var out = {};
+    for (var i = 0; i < ids.length; i++) {
+      var n = numOf(ids[i][0]);
+      if (n === null) { log("err", "未发送：" + ids[i][1] + " 未填写或不是数字"); return null; }
+      out[ids[i][1]] = n;
+    }
+    return out;
+  }
+
+  /* ---------- 连接状态 / 控件禁用 ---------- */
+  function setConnUi() {
+    var badge = $("ctl-conn-badge"), text = $("ctl-conn-text");
+    var fresh = state.hb && Date.now() - state.hbAt < 4000;
+    if (state.ready && fresh) { badge.dataset.state = "ok"; text.textContent = "已连接 " + state.host + " · 心跳正常"; }
+    else if (state.ready) { badge.dataset.state = "unknown"; text.textContent = "已连接 " + state.host + " · 等待 600 心跳"; }
+    else if (state.connecting) { badge.dataset.state = "unknown"; text.textContent = "连接中…"; }
+    else { badge.dataset.state = "bad"; text.textContent = "未连接（控制控件已禁用）"; }
+    document.querySelectorAll("[data-need-conn]").forEach(function (n) { n.disabled = !state.ready; });
+    $("ctl-connect").disabled = state.ready || state.connecting;
+    $("ctl-disconnect").disabled = !state.ready && !state.connecting;
+    renderFreqSwitches(); render628Freqs(); renderAttenDelay();
+  }
+
+  /* ---------- 本地 IP / 配置持久化 (与 B4 页共用同一配置) ---------- */
+  var CFG_KEY = "b4-udp-config-v1";
+  function loadCfg() {
+    try { return JSON.parse(localStorage.getItem(CFG_KEY) || "{}"); } catch (e) { return {}; }
+  }
+  function saveCfg() {
+    var cfg = loadCfg();
+    cfg.host = $("ctl-host").value.trim();
+    cfg.port = $("ctl-port").value.trim() || "9099";
+    cfg.recvPort = $("ctl-recv-port").value.trim() || "9098";
+    cfg.bridgePort = $("ctl-bridge-port").value.trim() || "8765";
+    cfg.selectedLocalIp = $("ctl-local-ip").value;
+    try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { /* 忽略 */ }
+  }
+  (function initCfg() {
+    var cfg = loadCfg();
+    if (cfg.host) $("ctl-host").value = cfg.host;
+    if (cfg.port) $("ctl-port").value = cfg.port;
+    if (cfg.recvPort) $("ctl-recv-port").value = cfg.recvPort;
+    if (cfg.bridgePort) $("ctl-bridge-port").value = cfg.bridgePort;
+  })();
+  function applyLocalIps(msg) {
+    if (!Array.isArray(msg.localIps)) return;
+    var sel = $("ctl-local-ip"), prev = sel.value || loadCfg().selectedLocalIp || "";
+    sel.textContent = "";
+    var auto = document.createElement("option");
+    auto.value = ""; auto.textContent = "自动（桥接默认）";
+    sel.appendChild(auto);
+    msg.localIps.forEach(function (e) {
+      if (!e || typeof e.ip !== "string" || !e.ip) return;
+      var o = document.createElement("option");
+      o.value = e.ip;
+      o.textContent = e.ip + (e.name ? " · " + e.name : "") + (e.isDefault ? "（默认）" : "");
+      sel.appendChild(o);
+    });
+    if (prev && Array.prototype.some.call(sel.options, function (o) { return o.value === prev; })) sel.value = prev;
+    else if (typeof msg.selectedLocalIp === "string") sel.value = msg.selectedLocalIp;
+  }
+
+  /* ---------- 桥接连接: connect -> ready -> 619 登录 + 15s 重发 ---------- */
+  function stopResend() {
+    if (state.resendTimer) { clearInterval(state.resendTimer); state.resendTimer = null; }
+    state.loginFrame = "";
+  }
+  function disconnect(sendLogout) {
+    stopResend(); stopGuard();
+    var ws = state.ws;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      if (sendLogout && state.ready) {
+        var logout = buildFrame("620", { sIP: state.localIp, iPort: state.boundRecv });
+        log("tx", logout);
+        ws.send(JSON.stringify({ type: "send", frame: logout }));
+        ws.send(JSON.stringify({ type: "disconnect" }));
+      }
+      setTimeout(function () { try { ws.close(); } catch (e) { /* 忽略 */ } }, 150);
+    } else if (ws) { try { ws.close(); } catch (e) { /* 忽略 */ } }
+    state.ws = null; state.ready = false; state.connecting = false;
+    state.hb = null; state.synced = false; state.freq789 = {};
+    $("ctl-login-state").textContent = sendLogout ? "已注销（620）并断开桥接。" : "未登录。";
+    renderStatus(); setConnUi();
+  }
+  function connect() {
+    var host = $("ctl-host").value.trim();
+    if (!host) { log("err", "未填设备 IP"); $("ctl-host").focus(); return; }
+    saveCfg();
+    state.connecting = true; state.host = host; setConnUi();
+    var bridgePort = $("ctl-bridge-port").value.trim() || "8765";
+    var ws = new WebSocket("ws://127.0.0.1:" + bridgePort);
+    state.ws = ws;
+    var opened = false;
+    var failTimer = setTimeout(function () { if (!opened) { try { ws.close(); } catch (e) { /* 忽略 */ } } }, 3500);
+    ws.onopen = function () {
+      opened = true; clearTimeout(failTimer);
+      ws.send(JSON.stringify({ type: "listLocalIps" }));
+      ws.send(JSON.stringify({
+        type: "connect", host: host,
+        port: Number($("ctl-port").value) || 9099,
+        recvPort: Number($("ctl-recv-port").value) || 9098,
+        localIp: $("ctl-local-ip").value,
+      }));
+      log("sys", "已连上本地桥接 ws://127.0.0.1:" + bridgePort + "，正在登录设备 " + host);
+    };
+    ws.onmessage = function (ev) {
+      var msg;
+      try { msg = JSON.parse(String(ev.data)); } catch (e) { return; }
+      if (msg.type === "hello" || msg.type === "localIps" || msg.type === "localIpChanged") {
+        applyLocalIps(msg);
+        if (msg.type === "hello") log("sys", "本地桥接" + (msg.version ? " v" + msg.version : "") + " 已连接");
+      } else if (msg.type === "ready") {
+        applyLocalIps(msg);
+        state.ready = true; state.connecting = false;
+        state.localIp = String(msg.localIp || $("ctl-local-ip").value || "");
+        state.boundRecv = Number(msg.recvPort) || Number($("ctl-recv-port").value) || 9098;
+        if (state.boundRecv !== Number($("ctl-recv-port").value)) {
+          $("ctl-recv-port").value = String(state.boundRecv);
+          log("err", "接收端口被占用，桥接实际绑定 " + state.boundRecv + "，619 已按 iPort=" + state.boundRecv + " 发出");
+        }
+        state.hb = null; state.synced = false; state.freq789 = {};
+        state.loginFrame = buildFrame("619", { sIP: state.localIp, iPort: state.boundRecv });
+        state.loginAt = Date.now();
+        log("tx", state.loginFrame);
+        ws.send(JSON.stringify({ type: "send", frame: state.loginFrame }));
+        stopResendKeepFrame();
+        state.resendTimer = setInterval(function () {
+          if (ws.readyState === WebSocket.OPEN && state.loginFrame) {
+            ws.send(JSON.stringify({ type: "send", frame: state.loginFrame }));
+          }
+        }, 15000);
+        $("ctl-login-state").textContent = "已发 619 登录（sIP=" + state.localIp + "，iPort=" + state.boundRecv + "），每 15 秒重发，等待 600 心跳。";
+        saveCfg(); renderStatus(); setConnUi();
+      } else if (msg.type === "packet") {
+        handlePacket(String(msg.frame || ""), String(msg.from || ""));
+      } else if (msg.type === "error") {
+        log("err", "桥接：" + String(msg.message || "未知错误"));
+        if (!state.ready) { state.connecting = false; setConnUi(); }
+      }
+    };
+    ws.onerror = function () { /* onclose 统一处理 */ };
+    ws.onclose = function () {
+      clearTimeout(failTimer);
+      if (state.ws !== ws) return;
+      var wasReady = state.ready;
+      state.ws = null; state.ready = false; state.connecting = false;
+      stopResend(); stopGuard();
+      state.hb = null; state.synced = false;
+      if (!opened) log("err", "连不上本地桥接：请先运行本地桥接程序；若桥接换了端口，把「桥接端口」改成实际端口（18765/18766）再连接");
+      else if (wasReady) log("err", "桥接断开（桥接程序已退出或连接中断）");
+      $("ctl-login-state").textContent = "未登录。";
+      renderStatus(); setConnUi();
+    };
+  }
+  function stopResendKeepFrame() {
+    if (state.resendTimer) { clearInterval(state.resendTimer); state.resendTimer = null; }
+  }
+  $("ctl-connect").addEventListener("click", connect);
+  $("ctl-disconnect").addEventListener("click", function () { disconnect(true); log("sys", "已断开本地桥接"); });
+
+  /* ---------- 600 心跳解析与状态条 ---------- */
+  function hbNum(d, k) {
+    var v = d ? d[k] : undefined;
+    if (typeof v === "number" && Number.isFinite(v)) return v;
+    if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
+    return null;
+  }
+  function hbRaw(d, k) {
+    if (!d || !(k in d)) return "—";
+    var v = d[k];
+    return typeof v === "object" ? JSON.stringify(v) : String(v);
+  }
+  function fmtNum(n) {
+    if (n === null) return "—";
+    return String(Number(n.toFixed(6)));
+  }
+  function workStaWords(d) {
+    var out = [];
+    ["L1", "B1I", "G1", "E1", "GPS", "BDS", "GLO", "GAL"].forEach(function (s) {
+      var v = d ? d["sWorkSta" + s] : undefined;
+      if (typeof v === "string" && /^[01]{8}$/.test(v)) out.push({ suffix: s, word: v });
+    });
+    return out;
+  }
+  /* sWorkSta 格式 B7..B0, 每位 0 正常 1 异常:
+   * B2 星历 / B3 射频 / B4 GNSS 发射 / B5 发射通道 / B6 FPGA */
+  function aggBit(d, bit) {
+    var words = workStaWords(d);
+    if (!words.length) return null;
+    return words.some(function (w) { return w.word[7 - bit] === "1"; }) ? 1 : 0;
+  }
+  function tsBit(d, bit) {
+    var v = d ? d.sTsSyncSta : undefined;
+    if (typeof v !== "string" || !/^[01]{8}$/.test(v)) return null;
+    return v[7 - bit] === "1" ? 1 : 0;
+  }
+  function bitStat(name, v, okText, badText, meta) {
+    if (v === null) return { name: name, value: "—", meta: meta || "600 未上报", tone: "unknown" };
+    return { name: name, value: v ? badText : okText, meta: meta || "", tone: v ? "bad" : "ok" };
+  }
+  function availableBits(d) {
+    var dev = hbNum(d, "iDevType");
+    if (dev === null) return null;
+    var set = {};
+    FREQS.forEach(function (f, i) { if ((dev >>> i) & 1) set[f[1]] = true; });
+    return set;
+  }
+  function onBits(d) {
+    var sw = hbNum(d, "iFreqSwitchSta");
+    var set = {};
+    if (sw !== null) FREQS.forEach(function (f, i) { if ((sw >>> i) & 1) set[f[1]] = true; });
+    return set;
+  }
+  function parseSTime(v) {
+    v = String(v || "").trim();
+    if (/^\d{14}$/.test(v)) v += "000";
+    if (!/^\d{17}$/.test(v)) return "";
+    var date = new Date(Date.UTC(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8),
+      +v.slice(8, 10), +v.slice(10, 12), +v.slice(12, 14), +v.slice(14, 17)));
+    if (isNaN(date)) return "";
+    var bj = new Date(date.getTime() + 8 * 3600 * 1000);
+    var p = function (n) { return String(n).padStart(2, "0"); };
+    return bj.getUTCFullYear() + "-" + p(bj.getUTCMonth() + 1) + "-" + p(bj.getUTCDate()) +
+      " " + p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes()) + ":" + p(bj.getUTCSeconds()) + " 北京时间";
+  }
+  function renderStatus() {
+    var d = state.hb;
+    var grid = $("ctl-status-grid");
+    grid.textContent = "";
+    var sysSta = hbNum(d, "iSysSta"), emit = hbNum(d, "iEmitMode");
+    var emitLabels = emit === null ? [] : EMIT_BITS.filter(function (b) { return (emit >>> b[0]) & 1; })
+      .map(function (b) { return b[1]; });
+    var avail = availableBits(d), on = onBits(d);
+    var availCount = avail ? Object.keys(avail).length : null;
+    var onCount = Object.keys(on).length;
+    var prnTotal = 0, prnMeta = [];
+    FIRST4.forEach(function (s) {
+      var n = hbNum(d, "iSatNum" + s);
+      var prn = d ? d["a" + s + "PRN"] : undefined;
+      if (n !== null) prnTotal += n;
+      if (n !== null || Array.isArray(prn)) {
+        prnMeta.push(s + " " + (n === null ? "—" : n) + " 颗" +
+          (Array.isArray(prn) && prn.length ? " [" + prn.join(",") + "]" : ""));
+      }
+    });
+    var runSec = hbNum(d, "iSysRunTime");
+    var stats = [
+      { name: "系统状态 iSysSta", value: sysSta === null ? "—" : (SYS_STA[sysSta] || ("未知 " + sysSta)),
+        meta: d ? ("编号 " + hbRaw(d, "sDevNum") + " · ARM " + hbRaw(d, "sARMVer") + " · FPGA " + hbRaw(d, "sFPGAVer")) : "未连接",
+        tone: sysSta === 2 || sysSta === 3 || sysSta === 5 ? "ok" : sysSta === null ? "unknown" : "bad" },
+      { name: "发射模式 iEmitMode", value: emit === null ? "—" : (emitLabels.length ? emitLabels.join(" + ") : "未发射"),
+        meta: d ? ("诱骗模式 " + (hbNum(d, "iDecepMode") === null ? "—" : hbNum(d, "iDecepMode") + 1) +
+          " · 功放 iPASwitch " + hbRaw(d, "iPASwitch")) : "",
+        tone: emitLabels.length ? "ok" : "unknown" },
+      bitStat("授时 sTsSyncSta B3", tsBit(d, 3), "时间同步正常", "时间同步异常",
+        d ? ("整点授时 " + (hbNum(d, "iAutoTimingSw") === 1 ? "开" : hbNum(d, "iAutoTimingSw") === 0 ? "关" : "—") +
+          " · " + (parseSTime(d.sTime) || hbRaw(d, "sTime"))) : ""),
+      bitStat("FPGA sWorkSta B6", aggBit(d, 6), "正常", "异常", d ? "FPGA 版本 " + hbRaw(d, "sFPGAVer") : ""),
+      bitStat("RF 射频 sWorkSta B3", aggBit(d, 3), "正常", "异常", ""),
+      bitStat("星历 sWorkSta B2", aggBit(d, 2), "有效（>4 颗）", "异常/不足", ""),
+      { name: "PRN 星历 iSatNum/aPRN", value: d ? prnTotal + " 颗" : "—",
+        meta: prnMeta.join(" · ") || "600 未上报", tone: d && prnTotal > 0 ? "ok" : "unknown" },
+      bitStat("GNSS 发射 sWorkSta B4", aggBit(d, 4), "正常", "异常",
+        d ? "功放 iPASwitch " + hbRaw(d, "iPASwitch") + "（无单独功放命令，经 602/625 控制）" : ""),
+      { name: "频点开关 iFreqSwitchSta", value: availCount === null ? "—" : onCount + " / " + availCount + " 开",
+        meta: availCount === null ? "600 未上报 iDevType" : "可用频点见下方列表", tone: onCount ? "ok" : "unknown" },
+      bitStat("发射通道 sWorkSta B5", aggBit(d, 5), "正常", "异常", ""),
+      { name: "接收机 sTsSyncSta B0/B1",
+        value: !d || tsBit(d, 0) === null ? "—" :
+          (tsBit(d, 0) ? "工作异常" : "工作正常") + " · " + (tsBit(d, 1) ? "未定位" : "已定位"),
+        meta: d ? ("定位 " + fmtNum(hbNum(d, "dbFixLon")) + ", " + fmtNum(hbNum(d, "dbFixLat")) +
+          " · 晶振 " + (OCXO_STA[hbNum(d, "iOcxoSta")] || hbRaw(d, "iOcxoSta"))) : "",
+        tone: !d || tsBit(d, 0) === null ? "unknown" : (tsBit(d, 0) || tsBit(d, 1)) ? "bad" : "ok" },
+      { name: "GNSS 天线 sTsSyncSta B7",
+        value: !d || tsBit(d, 7) === null ? "—" : tsBit(d, 7) ? "连接异常" : "连接正常",
+        meta: d ? "天线馈电 iAntSup " + hbRaw(d, "iAntSup") : "",
+        tone: !d || tsBit(d, 7) === null ? "unknown" : tsBit(d, 7) ? "bad" : "ok" },
+    ];
+    stats.forEach(function (s) {
+      var card = document.createElement("div");
+      card.className = "ctl-stat is-" + s.tone;
+      var n = document.createElement("span"); n.className = "ctl-stat-name"; n.textContent = s.name;
+      var v = document.createElement("span"); v.className = "ctl-stat-value"; v.textContent = s.value;
+      var m = document.createElement("span"); m.className = "ctl-stat-meta"; m.textContent = s.meta;
+      card.appendChild(n); card.appendChild(v); card.appendChild(m);
+      grid.appendChild(card);
+    });
+    var list = $("ctl-freq-list");
+    list.textContent = "";
+    if (!avail) {
+      var note = document.createElement("span");
+      note.className = "ctl-note"; note.textContent = "未连接或 600 未上报 iDevType，暂无设备频点列表";
+      list.appendChild(note);
+    } else {
+      FREQS.forEach(function (f) {
+        if (!avail[f[1]]) return;
+        var chip = document.createElement("span");
+        chip.className = "ctl-freq-chip" + (on[f[1]] ? " is-on" : "");
+        chip.textContent = f[0] + (on[f[1]] ? " · 开" : " · 关");
+        list.appendChild(chip);
+      });
+      if (!list.children.length) list.textContent = "iDevType 无可用频点";
+    }
+    var hbNote = $("ctl-hb-note");
+    if (state.hb) {
+      var age = Math.max(0, Math.round((Date.now() - state.hbAt) / 1000));
+      hbNote.textContent = "600 心跳 " + age + " 秒前 · 协议 " +
+        (PROTOCOL_TYPE[hbNum(d, "iProtocol")] || hbRaw(d, "iProtocol")) +
+        " · 运行时长 " + (runSec === null ? "—" : runSec + " s") +
+        " · 环境温度 " + fmtNum(hbNum(d, "fEnvTemp")) + " ℃" +
+        (age >= 10 ? " · 心跳已停 10 秒以上：多半接收端口被占用，改接收端口后重连" : "");
+    } else if (state.ready) {
+      var waited = Math.floor((Date.now() - state.loginAt) / 1000);
+      hbNote.textContent = "已发 619 登录，等待 600 心跳（已等 " + waited + " 秒）" +
+        (waited >= 10 ? "：多半接收端口被占用，改接收端口后重连" : "");
+    } else {
+      hbNote.textContent = "状态来自桥接转发的 600 心跳；连接后 619 登录每 15 秒重发保活。";
+    }
+    renderKv($("ctl-device-info"), d ? [
+      ["设备编号", hbRaw(d, "sDevNum")], ["硬件版本", hbRaw(d, "sHWVer")],
+      ["协议", PROTOCOL_TYPE[hbNum(d, "iProtocol")] || hbRaw(d, "iProtocol")],
+      ["上电自动发射", hbRaw(d, "iAutoTranSw")], ["运动模式", hbRaw(d, "iSportModeSw")],
+      ["GNSS 接收", hbRaw(d, "iGnssRecv")], ["GNSS 屏蔽", hbRaw(d, "iGnssScreenSw")],
+      ["低功耗", hbRaw(d, "iLowPowerSw")],
+    ] : []);
+    renderKv($("ctl-pos-info"), d ? [
+      ["定位位置 dbFix", fmtNum(hbNum(d, "dbFixLon")) + ", " + fmtNum(hbNum(d, "dbFixLat")) + ", " + fmtNum(hbNum(d, "dbFixAlt")) + " m"],
+      ["当前诱骗位置 dbSimu", fmtNum(hbNum(d, "dbSimuLon")) + ", " + fmtNum(hbNum(d, "dbSimuLat")) + ", " + fmtNum(hbNum(d, "dbSimuAlt")) + " m"],
+      ["初速度", fmtNum(hbNum(d, "fInitSpeedVal")) + " m/s · " + fmtNum(hbNum(d, "fInitSpeedHead")) + "°"],
+      ["圆周运动", "半径 " + fmtNum(hbNum(d, "fCirRadius")) + " m · 周期 " + fmtNum(hbNum(d, "fCirCycle")) + " s"],
+    ] : []);
+    renderSwitchStates();
+  }
+  function renderKv(box, pairs) {
+    box.textContent = "";
+    pairs.forEach(function (p) {
+      var row = document.createElement("div");
+      var s = document.createElement("span"); s.textContent = p[0];
+      var b = document.createElement("b"); b.textContent = p[1];
+      row.appendChild(s); row.appendChild(b); box.appendChild(row);
+    });
+  }
+
+  /* ---------- 频点勾选 / 衰减时延表 ---------- */
+  function freqCheckbox(suffix, label, store, avail) {
+    var wrap = document.createElement("label");
+    var supported = !avail || avail[suffix];
+    wrap.className = "ctl-freq-switch" + (supported ? "" : " is-unsupported");
+    wrap.title = supported ? label : label + "：设备不支持（iDevType 未置位），已禁用";
+    var input = document.createElement("input");
+    input.type = "checkbox"; input.checked = !!store[suffix];
+    input.disabled = !state.ready || !supported;
+    input.addEventListener("change", function () { store[suffix] = input.checked; });
+    wrap.appendChild(input);
+    wrap.appendChild(document.createTextNode(label));
+    return wrap;
+  }
+  function renderFreqSwitches() {
+    var box = $("ctl-freq-switches"), avail = availableBits(state.hb);
+    box.textContent = "";
+    FREQS.forEach(function (f) { box.appendChild(freqCheckbox(f[1], f[0], state.checked, avail)); });
+  }
+  function render628Freqs() {
+    var box = $("ctl-628-freqs"), avail = availableBits(state.hb);
+    box.textContent = "";
+    FREQS.forEach(function (f) { box.appendChild(freqCheckbox(f[1], f[0], state.checked628, avail)); });
+  }
+  function currentAttenDelay(suffix) {
+    var d = state.hb, info = state.freq789[suffix];
+    var atten = FIRST4.indexOf(suffix) >= 0 ? hbNum(d, "fAtten" + suffix) : null;
+    var delay = FIRST4.indexOf(suffix) >= 0 ? hbNum(d, "fDelay" + suffix) : null;
+    if (info) {
+      if (typeof info.fAtten === "number") atten = info.fAtten;
+      if (typeof info.fDelay === "number") delay = info.fDelay;
+    }
+    return { atten: atten, delay: delay };
+  }
+  function renderAttenDelay() {
+    var body = $("ctl-atten-delay-body"), avail = availableBits(state.hb);
+    body.textContent = "";
+    var rows = FREQS.filter(function (f) { return !avail || avail[f[1]]; });
+    if (!state.hb && !avail) rows = FREQS.slice(0, 4);
+    rows.forEach(function (f) {
+      var suffix = f[1], cur = currentAttenDelay(suffix);
+      var tr = document.createElement("tr");
+      var tdName = document.createElement("td"); tdName.textContent = f[0];
+      tr.appendChild(tdName);
+      [["attenIn", "603 衰减"], ["delayIn", "604 时延"]].forEach(function (cfg) {
+        var td = document.createElement("td");
+        var input = document.createElement("input");
+        input.type = "number"; input.step = "any";
+        input.placeholder = cfg[1];
+        input.value = state[cfg[0]][suffix] !== undefined ? state[cfg[0]][suffix] : "";
+        input.disabled = !state.ready;
+        input.addEventListener("input", function () { state[cfg[0]][suffix] = input.value; });
+        td.appendChild(input); tr.appendChild(td);
+      });
+      var tdCur = document.createElement("td");
+      tdCur.className = "ctl-cur";
+      tdCur.textContent = "衰减 " + fmtNum(cur.atten) + " dB · 时延 " + fmtNum(cur.delay) + " ns" +
+        (FIRST4.indexOf(suffix) < 0 && !state.freq789[suffix] ? "（739 查询后回填）" : "");
+      tr.appendChild(tdCur);
+      body.appendChild(tr);
+    });
+  }
+  function syncFromHb() {
+    var d = state.hb; if (!d) return;
+    var on = onBits(d);
+    FREQS.forEach(function (f) {
+      state.checked[f[1]] = !!on[f[1]];
+      var cur = currentAttenDelay(f[1]);
+      if (cur.atten !== null) state.attenIn[f[1]] = String(cur.atten);
+      if (cur.delay !== null) state.delayIn[f[1]] = String(cur.delay);
+    });
+    if (!$("ctl-lon").value && hbNum(d, "dbSimuLon") !== null) {
+      $("ctl-lon").value = hbNum(d, "dbSimuLon");
+      $("ctl-lat").value = hbNum(d, "dbSimuLat");
+      $("ctl-alt").value = hbNum(d, "dbSimuAlt");
+    }
+    ["dbDevLon", "dbDevLat", "dbDevAlt"].forEach(function (k, i) {
+      var input = $("ctl-628-" + k);
+      var src = ["dbFixLon", "dbFixLat", "dbFixAlt"][i];
+      if (input && !input.value && hbNum(d, src) !== null) input.value = hbNum(d, src);
+    });
+    renderFreqSwitches(); renderAttenDelay();
+  }
+
+  /* ---------- 常用开关 (614/611/617/627/621/707/622) ---------- */
+  var SWITCHES = [
+    { name: "上电自动发射", code: "614", field: "iAutoTranSw", hb: "iAutoTranSw", confirmOn: "确认打开上电自动发射（614）？设备上电后将自动发射。" },
+    { name: "整点自动授时", code: "611", field: "iAutoTimingSw", hb: "iAutoTimingSw" },
+    { name: "天线馈电", code: "617", field: "iAntSup", hb: "iAntSup" },
+    { name: "GNSS 信号接收", code: "627", field: "iGnssRecv", hb: "iGnssRecv" },
+    { name: "GNSS 屏蔽", code: "621", field: "iSwitch", hb: "iGnssScreenSw", confirmOn: "确认打开 GNSS 屏蔽（621）？其开/关通过 602 发射开关实现。" },
+    { name: "低功耗模式", code: "707", field: "iLowPowerSw", hb: "iLowPowerSw" },
+    { name: "外部引脚 1（F3）", code: "622", field: "iPinLevel1", hb: "iPinLevel1", onText: "高电平", offText: "低电平" },
+    { name: "外部引脚 2（F5）", code: "622", field: "iPinLevel2", hb: "iPinLevel2", onText: "高电平", offText: "低电平" },
+    { name: "外部引脚 3（F7）", code: "622", field: "iPinLevel3", hb: "iPinLevel3", onText: "高电平", offText: "低电平" },
+  ];
+  (function renderSwitches() {
+    var box = $("ctl-device-switches");
+    SWITCHES.forEach(function (sw) {
+      var row = document.createElement("div");
+      row.className = "ctl-switch-row";
+      var name = document.createElement("span");
+      name.className = "ctl-switch-name";
+      name.textContent = sw.name;
+      var small = document.createElement("small");
+      small.textContent = sw.code + " " + sw.field + " · 600 " + sw.hb;
+      name.appendChild(small);
+      var stateSpan = document.createElement("span");
+      stateSpan.className = "ctl-switch-state";
+      stateSpan.id = "ctl-sw-state-" + sw.field;
+      stateSpan.textContent = "—";
+      var seg = document.createElement("span");
+      seg.className = "ctl-seg";
+      [[1, sw.onText || "开"], [0, sw.offText || "关"]].forEach(function (opt) {
+        var btn = document.createElement("button");
+        btn.type = "button"; btn.textContent = opt[1];
+        btn.setAttribute("data-need-conn", ""); btn.disabled = true;
+        btn.id = "ctl-sw-" + sw.field + "-" + opt[0];
+        btn.addEventListener("click", function () {
+          var payload = {}; payload[sw.field] = opt[0];
+          send(sw.code, payload, opt[0] === 1 ? sw.confirmOn : null);
+        });
+        seg.appendChild(btn);
+      });
+      row.appendChild(name); row.appendChild(stateSpan); row.appendChild(seg);
+      box.appendChild(row);
+    });
+  })();
+  function renderSwitchStates() {
+    SWITCHES.forEach(function (sw) {
+      var span = $("ctl-sw-state-" + sw.field);
+      if (!span) return;
+      var v = hbNum(state.hb, sw.hb);
+      span.textContent = v === null ? "—" : v === 2 ? "不支持" : v ? (sw.onText || "开") : (sw.offText || "关");
+      span.className = "ctl-switch-state" + (v === 1 ? " is-on" : "");
+      [0, 1].forEach(function (opt) {
+        var btn = $("ctl-sw-" + sw.field + "-" + opt);
+        if (btn) btn.setAttribute("aria-pressed", v === opt ? "true" : "false");
+      });
+    });
+  }
+
+  /* ---------- 收包: 600 心跳 / 786 / 787 / 789 / 通用反馈 ---------- */
+
+  var HB_KEYS = ["iSysSta", "sTime", "sDevNum", "iDevType", "sARMVer", "sFPGAVer",
+    "sHWVer", "iFreqSwitchSta", "iSysRunTime", "iProtocol", "fEnvTemp",
+    "sTsSyncSta", "dbFixLon", "dbFixLat", "dbFixAlt", "iOcxoSta", "iEmitMode",
+    "iDecepMode", "iPASwitch", "dbSimuLon", "dbSimuLat", "dbSimuAlt",
+    "iAutoTimingSw", "iAutoTranSw", "iAntSup", "iGnssRecv", "iGnssScreenSw",
+    "sWorkStaL1", "sWorkStaB1I", "sWorkStaG1", "sWorkStaE1",
+    "iSatNumL1", "iSatNumB1I", "iSatNumG1", "iSatNumE1",
+    "aL1PRN", "aB1IPRN", "aG1PRN", "aE1PRN",
+    "fAttenL1", "fAttenB1I", "fAttenG1", "fAttenE1",
+    "fDelayL1", "fDelayB1I", "fDelayG1", "fDelayE1"];
+  function salvage600(body) {
+    var out = {};
+    HB_KEYS.forEach(function (key) {
+      var re = new RegExp('["\']?' + key + '["\']?\\s*:\\s*("(?:[^"\\\\]|\\\\.)*"|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|\\[[^\\]]*\\])');
+      var m = re.exec(body);
+      if (!m) return;
+      try { out[key] = JSON.parse(m[1]); } catch (e) { out[key] = m[1]; }
+    });
+    return out;
+  }
+  function handlePacket(frame, from) {
+    var sourceIp = from.split(":")[0].trim();
+    if (!state.ready || sourceIp !== state.host) return; // 只认已连接设备 IP (与 B4 页一致)
+    var parsed = parseFrame(frame);
+    if (!parsed) { log("rx", frame); return; }
+    if (parsed.code === "600") {
+      state.hb = parsed.json || salvage600(parsed.body); state.hbAt = Date.now();
+      if (!state.synced) { state.synced = true; syncFromHb(); log("sys", "已收到 600 心跳，开关/衰减/时延已同步自设备"); }
+      renderStatus(); setConnUiLight();
+      return;
+    }
+    log("rx", frame);
+    var j = parsed.json;
+    if (!j) return;
+    if (typeof j.iState === "number") {
+      log(j.iState === 1 ? "sys" : "err", parsed.code + " 反馈 iState=" + j.iState +
+        (j.iState === 1 ? "（成功）" : j.iState === 0 ? "（失败）" : "（不支持）"));
+    }
+    if (parsed.code === "786") {
+      var run = { 0: "未知", 1: "正在初始化", 2: "初始化完成" };
+      var emit = { 0: "信号关闭", 1: "干扰信号发射", 2: "诱骗信号发射" };
+      var rcv = { 0: "无法接收卫星信号", 1: "跟踪且星历不足", 2: "跟踪或星历不足", 3: "锁定且星历充足" };
+      var warn = { 0: "设备正常", 1: "未检测到天线", 2: "设备异常（RF/FPGA/接收机）" };
+      var mode = { 0: "未知模式", 1: "压制干扰", 2: "驱离模式", 6: "圆周运动", 7: "迫降" };
+      renderKv($("ctl-786-info"), [
+        ["运行状态", run[j.iDevRunRequest] || hbRaw(j, "iDevRunRequest")],
+        ["发射状态", emit[j.iDevEmitRequest] || hbRaw(j, "iDevEmitRequest")],
+        ["接收状态", rcv[j.iDevRcvRequest] || hbRaw(j, "iDevRcvRequest")],
+        ["告警状态", warn[j.iDevWarnRequest] || hbRaw(j, "iDevWarnRequest")],
+        ["工作模式", mode[j.iDevModeRequest] || hbRaw(j, "iDevModeRequest")],
+        ["功率/速度档位", hbRaw(j, "iDevPowerGearRequest") + " / " + hbRaw(j, "iDevSpeedGearRequest")],
+      ]);
+    } else if (parsed.code === "787") {
+      var pairs = Object.keys(j).filter(function (k) { return k !== "sDevNum" && k !== "iState"; })
+        .slice(0, 24).map(function (k) { return [k, hbRaw(j, k)]; });
+      renderKv($("ctl-787-info"), pairs.length ? pairs : [["787 反馈", "无参数字段"]]);
+    } else if (parsed.code === "789") {
+      FREQS.forEach(function (f) {
+        var arr = j["iFreqInfo" + f[1]] || j["aFreqInfo" + f[1]];
+        if (Array.isArray(arr) && arr[0] && typeof arr[0] === "object") state.freq789[f[1]] = arr[0];
+      });
+      renderAttenDelay();
+      log("sys", "789 频点信息已回填衰减/时延当前值");
+    }
+  }
+  /* 心跳每秒到达: 只刷新徽标, 不重渲染勾选/输入 (避免打断编辑) */
+  function setConnUiLight() {
+    var badge = $("ctl-conn-badge"), text = $("ctl-conn-text");
+    if (state.ready) {
+      badge.dataset.state = "ok";
+      text.textContent = "已连接 " + state.host + " · 心跳正常";
+    }
+  }
+
+  /* ---------- 左栏按钮 ---------- */
+  function checkedBitmap(store) {
+    var bits = 0;
+    FREQS.forEach(function (f, i) { if (store[f[1]]) bits |= (1 << i); });
+    return bits >>> 0;
+  }
+  function workMode() { return Number($("ctl-work-mode").value) || 1; }
+  $("ctl-work-mode").addEventListener("change", function () {
+    var tone = workMode() === 3;
+    $("ctl-tone-g1-wrap").hidden = !tone;
+    $("ctl-tone-g2-wrap").hidden = !tone;
+  });
+  $("ctl-602-apply").addEventListener("click", function () {
+    var avail = availableBits(state.hb);
+    var payload = { iWorkMode: workMode() }, anyOn = [];
+    FREQS.forEach(function (f) {
+      if (avail && !avail[f[1]]) return; // 只发送支持频点的开关字段
+      payload["iSwitch" + f[1]] = state.checked[f[1]] ? 1 : 0;
+      if (state.checked[f[1]]) anyOn.push(f[0]);
+    });
+    if (workMode() === 3) {
+      var g1 = numOf("ctl-tone-g1"), g2 = numOf("ctl-tone-g2");
+      if (g1 === null || g1 < -7 || g1 > 6 || g2 === null || g2 < -7 || g2 > 6) {
+        log("err", "未发送 602：单载波通道号须为 -7~6"); return;
+      }
+      if (!avail || avail.G1) payload.iToneG1Chan = g1;
+      if (!avail || avail.G2) payload.iToneG2Chan = g2;
+    }
+    send("602", payload, anyOn.length ?
+      "确认按单频点开关发射（602，工作模式 " + workMode() + "）？开启频点：" + anyOn.join("、") : null);
+  });
+  $("ctl-602-all-on").addEventListener("click", function () {
+    send("602", { iWorkMode: workMode(), iSwitch: 1 },
+      "确认全频点打开发射（602 iSwitch=1，工作模式 " + workMode() + "）？");
+  });
+  $("ctl-602-all-off").addEventListener("click", function () {
+    send("602", { iWorkMode: workMode(), iSwitch: 0 });
+  });
+  $("ctl-sync-switches").addEventListener("click", function () { syncFromHb(); log("sys", "开关/衰减/时延已同步自最近 600"); });
+  $("ctl-702-filecfg-on").addEventListener("click", function () {
+    send("702", { Config: "[file_cfg_sw = 1]" });
+  });
+  function send625Emit(on) {
+    send("625", { iSwitchEmit: on ? 1 : 0 },
+      on ? "确认开启便携发射（625 iSwitchEmit=1）？须已先选功能且 file_cfg_sw=1。" : null);
+  }
+  $("ctl-625-on").addEventListener("click", function () { send625Emit(true); });
+  $("ctl-625-off").addEventListener("click", function () { send625Emit(false); });
+  function send625Bitmap() {
+    var bits = checkedBitmap(state.checked);
+    send("625", { iSwitchEmitAsType: bits },
+      bits ? "确认按分频点位图发射（625 iSwitchEmitAsType=" + bits + "）？" : null);
+  }
+  $("ctl-625-bitmap").addEventListener("click", send625Bitmap);
+  $("ctl-portable-bitmap").addEventListener("click", send625Bitmap);
+  $("ctl-portable-on").addEventListener("click", function () { send625Emit(true); });
+  $("ctl-portable-off").addEventListener("click", function () { send625Emit(false); });
+  $("ctl-expel-on").addEventListener("click", function () { send625Emit(true); });
+  $("ctl-expel-off").addEventListener("click", function () { send625Emit(false); });
+
+  function sendAttenDelay(kind) {
+    var avail = availableBits(state.hb);
+    var store = kind === "603" ? state.attenIn : state.delayIn;
+    var prefix = kind === "603" ? "fAtten" : "fDelay";
+    var payload = {}, bad = "";
+    FREQS.forEach(function (f) {
+      if (avail && !avail[f[1]]) return;
+      var raw = store[f[1]];
+      if (raw === undefined || String(raw).trim() === "") return;
+      var n = Number(raw);
+      if (!Number.isFinite(n)) { bad = f[0] + " 不是数字"; return; }
+      if (kind === "603" && (n < 0 || n > 89)) { bad = f[0] + " 衰减须在 0~89 dB"; return; }
+      payload[prefix + f[1]] = n;
+    });
+    if (bad) { log("err", "未发送 " + kind + "：" + bad); return; }
+    if (!Object.keys(payload).length) { log("err", "未发送 " + kind + "：没有已填写的频点"); return; }
+    send(kind, payload);
+  }
+  $("ctl-603-apply").addEventListener("click", function () { sendAttenDelay("603"); });
+  $("ctl-604-apply").addEventListener("click", function () { sendAttenDelay("604"); });
+  $("ctl-739-query").addEventListener("click", function () {
+    var avail = availableBits(state.hb), payload = {};
+    FREQS.forEach(function (f) {
+      if (FIRST4.indexOf(f[1]) >= 0) return; // 739 无 4 个 1 频点查询字段
+      if (avail && !avail[f[1]]) return;
+      payload["iFreqInfoReq" + f[1]] = 1;
+    });
+    if (!Object.keys(payload).length) { log("err", "未发送 739：设备无 4 个 1 频点以外的支持频点"); return; }
+    send("739", payload);
+  });
+  /* 702: 每个节名只能填一个参数, 多参数逐帧发送 */
+  function send702(section, pairs) {
+    var sent = 0;
+    pairs.forEach(function (p) {
+      if (p[1] === null || p[1] === "") return;
+      var payload = {};
+      payload[section] = "[" + p[0] + " = " + p[1] + "]";
+      if (send("702", payload)) sent++;
+    });
+    if (!sent) log("err", "未发送 702 " + section + "：没有已填写的参数");
+    return sent;
+  }
+  $("ctl-702-range").addEventListener("click", function () {
+    var gear = numOf("ctl-range-gear");
+    if (gear === null || gear < 1 || gear > 5) { log("err", "未发送 702：范围档位须为 1~5"); return; }
+    send702("Range Gear Setting", [
+      ["chn_delay[" + gear + "]", numOf("ctl-range-delay")],
+      ["power_atten[" + gear + "]", numOf("ctl-range-atten")],
+      ["out_dist[" + gear + "]", numOf("ctl-range-dist")],
+    ]);
+  });
+  $("ctl-702-save").addEventListener("click", function () { send("702", { save: 1 }); });
+  $("ctl-737-lure").addEventListener("click", function () { send("737", { iLureParmRequest: 1 }); });
+  $("ctl-737-nofly").addEventListener("click", function () { send("737", { iNoFlyParmRequest: 1 }); });
+  $("ctl-737-config").addEventListener("click", function () { send("737", { iConfigSwitchParmRequest: 1 }); });
+  $("ctl-query-736").addEventListener("click", function () {
+    send("736", { iDevRunRequest: 1, iDevEmitRequest: 1, iDevRcvRequest: 1, iDevWarnRequest: 1,
+      iDevModeRequest: 1, iDevPowerGearRequest: 1, iDevSpeedGearRequest: 1 });
+  });
+  document.querySelectorAll("[data-send]").forEach(function (btn) {
+    btn.addEventListener("click", function () { send(btn.dataset.send, {}); });
+  });
+
+  $("ctl-601-apply").addEventListener("click", function () {
+    var p = needNums([["ctl-lon", "dbLon"], ["ctl-lat", "dbLat"], ["ctl-alt", "dbAlt"]]);
+    if (p) send("601", p);
+  });
+  $("ctl-pos-from-fix").addEventListener("click", function () { fillPos("dbFix"); });
+  $("ctl-pos-from-simu").addEventListener("click", function () { fillPos("dbSimu"); });
+  function fillPos(prefix) {
+    if (!state.hb) { log("err", "暂无 600 心跳，无法填入位置"); return; }
+    $("ctl-lon").value = hbNum(state.hb, prefix + "Lon");
+    $("ctl-lat").value = hbNum(state.hb, prefix + "Lat");
+    $("ctl-alt").value = hbNum(state.hb, prefix + "Alt");
+    drawMap();
+  }
+  $("ctl-net-apply").addEventListener("click", function () {
+    var ip = $("ctl-net-ip").value.trim(), mask = $("ctl-net-mask").value.trim(), gate = $("ctl-net-gate").value.trim();
+    if (!ip || !mask || !gate) { log("err", "未发送 700：IP/掩码/网关须填全"); return; }
+    send("700", { sIP: ip, sMASK: mask, sGATE: gate },
+      "确认设置设备网络参数（700）？修改后设备 IP 变化，需按新 IP 重新连接。");
+  });
+  $("ctl-cycle-apply").addEventListener("click", function () {
+    var n = numOf("ctl-cycle");
+    if (n === null || n < 1 || n > 30) { log("err", "未发送 615：心跳周期须为 1~30 s"); return; }
+    send("615", { iCycle: Math.round(n) });
+  });
+  $("ctl-protocol-apply").addEventListener("click", function () {
+    send("708", { iProtocolType: Number($("ctl-protocol-type").value) },
+      "确认设置协议类型（708）？切换后心跳/命令格式随之变化，可能需重新连接。");
+  });
+  $("ctl-time-apply").addEventListener("click", function () {
+    var d = new Date();
+    send("613", { iYear: d.getUTCFullYear(), iMonth: d.getUTCMonth() + 1, iDay: d.getUTCDate(),
+      iHour: d.getUTCHours(), iMin: d.getUTCMinutes(), iSec: d.getUTCSeconds() });
+  });
+  $("ctl-reboot").addEventListener("click", function () {
+    send("605", { sReboot: "REBOOT" }, "确认重启设备（605）？重启期间心跳与发射将中断。");
+  });
+
+  /* ---------- 右栏页签 ---------- */
+  document.querySelectorAll("[data-tab]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      document.querySelectorAll("[data-tab]").forEach(function (b) {
+        b.setAttribute("aria-selected", b === btn ? "true" : "false");
+      });
+      document.querySelectorAll("[data-tabpage]").forEach(function (page) {
+        page.hidden = page.dataset.tabpage !== btn.dataset.tab;
+      });
+      if (btn.dataset.tab === "map") drawMap();
+    });
+  });
+
+  /* 常用参数 */
+  $("ctl-608-apply").addEventListener("click", function () {
+    var p = needNums([["ctl-init-speed", "fInitSpeedVal"], ["ctl-init-head", "fInitSpeedHead"]]);
+    if (p) send("608", p);
+  });
+  $("ctl-609-apply").addEventListener("click", function () {
+    var p = needNums([["ctl-acc-speed", "fAccSpeedVal"], ["ctl-acc-head", "fAccSpeedHead"]]);
+    if (p) send("609", p);
+  });
+  $("ctl-701-apply").addEventListener("click", function () {
+    var p = needNums([["ctl-vert-speed", "fVertSpeed"]]);
+    if (p) { p.iVertDir = Number($("ctl-vert-dir").value); send("701", p); }
+  });
+  $("ctl-704-apply").addEventListener("click", function () {
+    var payload = { iSwitchSportMode: Number($("ctl-sport-mode").value) };
+    var circleDir = $("ctl-sport-circle-dir").value;
+    if (circleDir !== "") payload.iCircleMoveDir = Number(circleDir); // 与直线角度互斥
+    else {
+      var angle = numOf("ctl-sport-angle");
+      if (angle === null || angle < 0 || angle > 360) { log("err", "未发送 704：直线运动角度须为 0~360°"); return; }
+      payload.fHeadMoveAngle = angle;
+    }
+    send("704", payload);
+  });
+  $("ctl-709-apply").addEventListener("click", function () {
+    send("709", { iDecepMode: Number($("ctl-decep-mode").value) });
+  });
+  $("ctl-705-apply").addEventListener("click", function () {
+    var mode = Number($("ctl-emit-guard").value), t = numOf("ctl-emit-time");
+    if (mode === 1 && (t === null || t < 6 || t > 600)) { log("err", "未发送 705：自适应检测时间须为 6~600 s"); return; }
+    var payload = { iEmitMode: mode };
+    if (t !== null) payload.iTime = Math.round(t);
+    if (send("705", payload)) restartGuard();
+  });
+  $("ctl-706-apply").addEventListener("click", function () { send("706", { iUserHeartBeat: 1 }); });
+  $("ctl-706-auto").addEventListener("change", restartGuard);
+  function stopGuard() {
+    if (state.guardTimer) { clearInterval(state.guardTimer); state.guardTimer = null; }
+  }
+  /* 705 巡检模式: 超过 iTime 未收到 706 设备自动关发射;
+   * 本页周期发送间隔取 iTime 一半 (上限 30 s), 属页面行为。 */
+  function restartGuard() {
+    stopGuard();
+    if (!$("ctl-706-auto").checked || Number($("ctl-emit-guard").value) !== 1) return;
+    var t = numOf("ctl-emit-time") || 10;
+    var interval = Math.min(30000, Math.max(2000, t * 500));
+    state.guardTimer = setInterval(function () {
+      if (state.ready) send("706", { iUserHeartBeat: 1 });
+    }, interval);
+    log("sys", "706 保持心跳已开启，间隔 " + Math.round(interval / 1000) + " s");
+  }
+
+  /* 定向驱离 / 便携 */
+  $("ctl-expel-apply").addEventListener("click", function () {
+    var p = needNums([["ctl-expel-angle", "iSwitchHeadingCtrl"], ["ctl-device-heading", "iDeviceHeading"]]);
+    if (!p) return;
+    p.iSwitchSpeedGear = Number($("ctl-expel-speed").value);
+    p.iSwitchPowerGear = Number($("ctl-expel-power").value);
+    send("625", p);
+  });
+  $("ctl-portable-apply").addEventListener("click", function () {
+    var p = needNums([["ctl-heading-ctrl", "iSwitchHeadingCtrl"], ["ctl-portable-heading", "iDeviceHeading"]]);
+    if (!p) return;
+    p.iSwitchLureCtrl = Number($("ctl-lure-ctrl").value);
+    p.iSwitchSpeedGear = Number($("ctl-speed-gear").value);
+    p.iSwitchPowerGear = Number($("ctl-power-gear").value);
+    send("625", p);
+  });
+  $("ctl-702-config").addEventListener("click", function () {
+    send702("Config", [
+      ["file_cfg_sw", $("ctl-file-cfg").value],
+      ["auto_local_sw", $("ctl-auto-local").value],
+    ]);
+  });
+  $("ctl-702-speed").addEventListener("click", function () {
+    send702("Speed Gear Setting", [
+      ["sharp_speed[1]", numOf("ctl-sharp-1")],
+      ["sharp_speed[2]", numOf("ctl-sharp-2")],
+      ["sharp_speed[3]", numOf("ctl-sharp-3")],
+    ]);
+  });
+
+  /* 区域拒止 */
+  $("ctl-621-on").addEventListener("click", function () {
+    send("621", { iSwitch: 1 }, "确认打开 GNSS 屏蔽（621）？其开/关通过 602 发射开关实现。");
+  });
+  $("ctl-621-off").addEventListener("click", function () { send("621", { iSwitch: 0 }); });
+  $("ctl-deny-602").addEventListener("click", function () {
+    send("602", { iWorkMode: 2, iSwitch: 1 }, "确认全频点打开发射干扰（602 iWorkMode=2）？");
+  });
+  $("ctl-deny-602-off").addEventListener("click", function () {
+    send("602", { iWorkMode: 2, iSwitch: 0 });
+  });
+  $("ctl-deny-625").addEventListener("click", function () { send("625", { iSwitchLureCtrl: 4 }); });
+
+  /* 圆周运动 */
+  $("ctl-610-apply").addEventListener("click", function () {
+    var p = needNums([["ctl-cir-radius", "fCirRadius"], ["ctl-cir-cycle", "fCirCycle"]]);
+    if (p) { p.iCirRotDir = Number($("ctl-cir-dir").value); send("610", p); }
+  });
+  $("ctl-623-apply").addEventListener("click", function () {
+    var p = needNums([["ctl-cir2-lon", "dbCenterLon"], ["ctl-cir2-lat", "dbCenterLat"],
+      ["ctl-cir2-alt", "dbCenterAlt"], ["ctl-cir2-radius", "dbCirRadius"], ["ctl-cir2-cycle", "dbCirCycle"]]);
+    if (p) { p.iCirRotDir = Number($("ctl-cir2-dir").value); send("623", p); }
+  });
+  $("ctl-circle-625").addEventListener("click", function () { send("625", { iSwitchLureCtrl: 2 }); });
+  $("ctl-702-circle").addEventListener("click", function () {
+    send702("Circle Gear Setting", [
+      ["radius", numOf("ctl-cfg-radius")],
+      ["shift_dist", numOf("ctl-cfg-shift-dist")],
+      ["shift_dir", numOf("ctl-cfg-shift-dir")],
+      ["dir", numOf("ctl-cfg-dir")],
+      ["user_alt", numOf("ctl-cfg-user-alt")],
+    ]);
+  });
+
+  /* 定点诱骗 628/629/630 + 702 禁飞区 */
+  var F628 = [
+    ["dbNoFlyLon", "禁飞区经度"], ["dbNoFlyLat", "禁飞区纬度"], ["dbNoFlyAlt", "禁飞区高度 m"],
+    ["dbFLandLon", "迫降地点经度"], ["dbFLandLat", "迫降地点纬度"], ["dbFLandAlt", "迫降地点高度 m"],
+    ["dbDroneLon", "无人机当前经度"], ["dbDroneLat", "无人机当前纬度"], ["dbDroneAlt", "无人机当前高度 m"],
+    ["dbDevLon", "设备部署经度"], ["dbDevLat", "设备部署纬度"], ["dbDevAlt", "设备部署高度 m"],
+    ["dbDist", "激活迫降距离 m"], ["fSpeed", "驱离速度 m/s"],
+  ];
+  (function render628Form() {
+    var box = $("ctl-628-form");
+    F628.forEach(function (f) {
+      var label = document.createElement("label");
+      label.className = "field";
+      var span = document.createElement("span");
+      span.textContent = f[1] + "（628 " + f[0] + "）";
+      var input = document.createElement("input");
+      input.type = "number"; input.step = "any"; input.id = "ctl-628-" + f[0];
+      if (f[0] === "dbDist") input.value = "10";
+      if (f[0] === "fSpeed") input.value = "10";
+      label.appendChild(span); label.appendChild(input);
+      box.appendChild(label);
+    });
+  })();
+  $("ctl-628-apply").addEventListener("click", function () {
+    var p = needNums(F628.map(function (f) { return ["ctl-628-" + f[0], f[0]]; }));
+    if (!p) return;
+    p.iFpdeFuncEn = 1;
+    p.iFreqSignalEn = checkedBitmap(state.checked628);
+    send("628", p, "确认开启定点诱捕（628）？将按所填禁飞区/迫降/无人机位置与频点位图 " + p.iFreqSignalEn + " 生效。");
+  });
+  $("ctl-629-apply").addEventListener("click", function () {
+    var p = needNums([["ctl-628-dbDroneLon", "dbDroneLon"], ["ctl-628-dbDroneLat", "dbDroneLat"],
+      ["ctl-628-dbDroneAlt", "dbDroneAlt"]]);
+    if (p) send("629", p);
+  });
+  $("ctl-630-apply").addEventListener("click", function () { send("630", { iFreeMode: 1 }); });
+  function noFly(sign) {
+    var lon = numOf("ctl-nofly-lon"), lat = numOf("ctl-nofly-lat"), alt = numOf("ctl-nofly-alt");
+    if (lon === null || lat === null || alt === null) { log("err", "未发送 702 禁飞区：经纬高须填全"); return; }
+    send("702", { "No Fly Spot List": "[" + lon + ", " + lat + ", " + alt + "]" + sign });
+  }
+  $("ctl-nofly-add").addEventListener("click", function () { noFly("+"); });
+  $("ctl-nofly-del").addEventListener("click", function () { noFly("-"); });
+
+  /* 位置地图: 本地经纬度示意, 无在线瓦片 */
+  function mapCenter() {
+    var lon = numOf("ctl-map-lon"), lat = numOf("ctl-map-lat");
+    if (lon !== null && lat !== null) return [lon, lat];
+    var d = state.hb;
+    if (hbNum(d, "dbFixLon") !== null) return [hbNum(d, "dbFixLon"), hbNum(d, "dbFixLat")];
+    if (hbNum(d, "dbSimuLon") !== null) return [hbNum(d, "dbSimuLon"), hbNum(d, "dbSimuLat")];
+    var inLon = numOf("ctl-lon"), inLat = numOf("ctl-lat");
+    if (inLon !== null && inLat !== null) return [inLon, inLat];
+    return [104.0759937, 30.5611823]; // 协议示例坐标, 仅作无数据时示意中心
+  }
+  function drawMap() {
+    var canvas = $("ctl-map-canvas");
+    if (!canvas || canvas.offsetParent === null && document.querySelector('[data-tabpage="map"]').hidden) return;
+    var ctx = canvas.getContext("2d");
+    var W = canvas.width, H = canvas.height;
+    var center = mapCenter();
+    var span = numOf("ctl-map-span") || 0.05;
+    var dark = document.documentElement.getAttribute("data-theme") === "dark";
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = dark ? "rgba(160,190,220,.25)" : "rgba(40,80,120,.22)";
+    ctx.fillStyle = dark ? "#9db8d2" : "#46617a";
+    ctx.font = "12px sans-serif";
+    var xOf = function (lon) { return W / 2 + (lon - center[0]) / span * W; };
+    var yOf = function (lat) { return H / 2 - (lat - center[1]) / (span * H / W) * H; };
+    for (var i = -2; i <= 2; i++) {
+      var gx = W / 2 + i * W / 4, gy = H / 2 + i * H / 4;
+      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+      ctx.fillText((center[0] + i * span / 4).toFixed(5), gx + 4, H - 8);
+      ctx.fillText((center[1] - i * span * H / W / 4).toFixed(5), 6, gy - 4);
+    }
+    var points = [
+      ["定位位置", hbNum(state.hb, "dbFixLon"), hbNum(state.hb, "dbFixLat"), "#1a7f37"],
+      ["诱骗位置", hbNum(state.hb, "dbSimuLon"), hbNum(state.hb, "dbSimuLat"), "#cf222e"],
+      ["输入位置", numOf("ctl-lon"), numOf("ctl-lat"), "#245581"],
+    ];
+    points.forEach(function (pt) {
+      if (pt[1] === null || pt[2] === null) return;
+      var x = xOf(pt[1]), y = yOf(pt[2]);
+      ctx.fillStyle = pt[3];
+      ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillText(pt[0] + " " + pt[1].toFixed(6) + ", " + pt[2].toFixed(6), x + 11, y + 4);
+    });
+    $("ctl-map-note").textContent = "中心 " + center[0].toFixed(6) + ", " + center[1].toFixed(6) +
+      " · 跨度 " + span + "° · 点击画布回填左栏经纬度（本地示意，无在线地图瓦片）";
+  }
+  $("ctl-map-refresh").addEventListener("click", drawMap);
+  $("ctl-map-canvas").addEventListener("click", function (ev) {
+    var canvas = $("ctl-map-canvas"), rect = canvas.getBoundingClientRect();
+    var center = mapCenter(), span = numOf("ctl-map-span") || 0.05;
+    var fx = (ev.clientX - rect.left) / rect.width, fy = (ev.clientY - rect.top) / rect.height;
+    var lon = center[0] + (fx - 0.5) * span;
+    var lat = center[1] - (fy - 0.5) * span * canvas.height / canvas.width;
+    $("ctl-lon").value = lon.toFixed(7);
+    $("ctl-lat").value = lat.toFixed(7);
+    log("sys", "地图点选已回填诱骗位置 " + lon.toFixed(7) + ", " + lat.toFixed(7) + "（未发送，点「设置诱骗位置 601」下发）");
+    drawMap();
+  });
+
+  /* ---------- 初始化 ---------- */
+  renderStatus();
+  setConnUi();
+  drawMap();
+  setInterval(function () {
+    if (state.ready) { renderStatus(); setConnUiLight(); }
+  }, 1000);
+})();

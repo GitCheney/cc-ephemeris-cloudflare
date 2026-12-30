@@ -1,0 +1,101 @@
+/* 设备控制页 (/control): 顶部状态条 + 左控制栏 / 右页签, 手机单列 */
+.control-main { max-width: 1680px; }
+.ctl-note { color: var(--muted); font-size: 12.5px; line-height: 1.6; margin: 8px 0; }
+.ctl-tag { font-size: 11px; font-weight: 650; color: var(--blue); background: var(--soft); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
+.ctl-subhead { font-size: 14px; margin: 16px 0 8px; }
+.ctl-danger { color: var(--bad); }
+
+/* 顶部状态条 */
+.ctl-status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 9px; }
+.ctl-stat { border: 1px solid var(--line); border-radius: 13px; padding: 9px 11px; background: var(--soft); min-width: 0; }
+.ctl-stat-name { display: block; font-size: 11.5px; color: var(--muted); font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctl-stat-value { display: block; margin-top: 3px; font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.ctl-stat-meta { display: block; margin-top: 2px; font-size: 11px; color: var(--faint); overflow-wrap: anywhere; }
+.ctl-stat.is-ok .ctl-stat-value { color: var(--good); }
+.ctl-stat.is-bad .ctl-stat-value { color: var(--bad); }
+.ctl-stat.is-unknown .ctl-stat-value { color: var(--muted); font-weight: 560; }
+.ctl-freq-list-wrap { margin-top: 12px; }
+.ctl-freq-list-title { font-size: 12px; font-weight: 650; color: var(--muted); }
+.ctl-freq-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.ctl-freq-chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--sheet); color: var(--muted); white-space: nowrap; }
+.ctl-freq-chip.is-on { color: #fff; background: #245581; border-color: #245581; font-weight: 650; }
+[data-theme="dark"] .ctl-freq-chip.is-on { background: #2f6ea8; border-color: #2f6ea8; }
+
+/* 双栏布局 */
+.ctl-layout { display: grid; grid-template-columns: minmax(340px, 5fr) minmax(0, 7fr); gap: 14px; align-items: start; }
+.ctl-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ctl-col .panel, .ctl-tabs-panel { margin: 0; }
+
+/* 表单与按钮 */
+.ctl-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 12px; margin-top: 10px; }
+.ctl-form .field { min-width: 0; }
+.ctl-form .field > span { white-space: normal; line-height: 1.45; }
+.ctl-form .field input, .ctl-form .field select { width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--sheet); font-size: 14px; }
+[data-theme="dark"] .ctl-form .field input, [data-theme="dark"] .ctl-form .field select { background: #10253599; border-color: var(--light-edge); color: var(--ink); }
+.ctl-wide { grid-column: 1 / -1; }
+.ctl-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.ctl-actions-inline { display: inline-flex; gap: 8px; }
+.ctl-check { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--muted); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+
+/* 频点开关勾选 */
+.ctl-freq-switches { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 6px; }
+.ctl-freq-switch { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--sheet); cursor: pointer; user-select: none; }
+.ctl-freq-switch:has(input:checked) { color: #fff; background: #245581; border-color: #245581; font-weight: 650; }
+[data-theme="dark"] .ctl-freq-switch:has(input:checked) { background: #2f6ea8; border-color: #2f6ea8; }
+.ctl-freq-switch.is-unsupported { opacity: .45; cursor: not-allowed; text-decoration: line-through; }
+
+/* 常用开关行 */
+.ctl-switches { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.ctl-switch-row { display: flex; align-items: center; gap: 10px; padding: 7px 2px; border-bottom: 1px solid var(--line); }
+.ctl-switch-row:last-child { border-bottom: 0; }
+.ctl-switch-name { flex: 1 1 auto; min-width: 0; font-size: 13.5px; }
+.ctl-switch-name small { display: block; color: var(--faint); font-size: 11.5px; }
+.ctl-switch-state { font-size: 12px; font-weight: 650; color: var(--muted); white-space: nowrap; }
+.ctl-switch-state.is-on { color: var(--good); }
+.ctl-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; flex: none; }
+.ctl-seg button { border: 0; padding: 5px 13px; background: transparent; color: var(--muted); font-size: 13px; }
+.ctl-seg button + button { border-left: 1px solid var(--line); }
+.ctl-seg button[aria-pressed="true"] { background: #245581; color: #fff; font-weight: 650; }
+[data-theme="dark"] .ctl-seg button[aria-pressed="true"] { background: #2f6ea8; }
+
+/* 键值信息 */
+.ctl-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px 16px; margin-top: 10px; font-size: 12.5px; }
+.ctl-kv:empty { display: none; }
+.ctl-kv div { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px dashed var(--line); padding: 4px 0; min-width: 0; }
+.ctl-kv span { color: var(--muted); white-space: nowrap; }
+.ctl-kv b { font-weight: 620; text-align: right; overflow-wrap: anywhere; }
+
+/* 衰减/时延表 */
+.ctl-freq-table input { width: 110px; max-width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); font-size: 13.5px; }
+[data-theme="dark"] .ctl-freq-table input { background: #10253599; border-color: var(--light-edge); color: var(--ink); }
+.ctl-freq-table td.ctl-cur { color: var(--muted); font-size: 12.5px; white-space: normal; }
+
+/* 页签 */
+.ctl-tabs { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 8px; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
+.ctl-tabs button { flex: none; border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 14px; font-weight: 560; padding: 7px 13px; border-radius: 10px; }
+.ctl-tabs button[aria-selected="true"] { color: var(--blue); font-weight: 700; background: var(--soft); border-color: var(--line); }
+.ctl-tabpage { padding-top: 6px; }
+.ctl-tabpage .ctl-subhead:first-child { margin-top: 8px; }
+#ctl-map-canvas { display: block; width: 100%; height: auto; margin-top: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); cursor: crosshair; }
+
+/* 日志 */
+.ctl-log { margin-top: 10px; max-height: 320px; overflow-y: auto; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; line-height: 1.65; }
+.ctl-log div { padding: 2px 0; border-bottom: 1px dashed var(--line); overflow-wrap: anywhere; }
+.ctl-log .is-tx { color: var(--blue); }
+.ctl-log .is-err { color: var(--bad); }
+.ctl-log .is-sys { color: var(--muted); }
+.ctl-log:empty::after { content: "暂无日志"; color: var(--muted); font-family: inherit; }
+
+@media (max-width: 1180px) {
+  .ctl-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .ctl-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ctl-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ctl-actions .btn, .ctl-actions .btn-ghost { flex: 1 1 auto; }
+  .ctl-freq-table input { width: 84px; }
+}
+@media (max-width: 400px) {
+  .ctl-form { grid-template-columns: minmax(0, 1fr); }
+}
