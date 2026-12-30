@@ -780,7 +780,7 @@ function tickNextSync() {
   el.textContent = fmtBeijing(at).slice(11, 16);
   countdown.textContent = `剩 ${rest}`;
   el.title = `下一次定时同步 ${fmtBeijing(at)}（北京时间）`
-    + '，按 18 分钟等间隔（对齐 00:00 UTC）';
+    + '，每 15 分钟同步一次（刻钟对齐）';
 }
 
 /** 到点后等 20 秒 (够跑完一次抓取) 再拉数据, 否则倒计时归零后页面还停在旧数字 */

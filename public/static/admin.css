@@ -171,3 +171,9 @@ tr:hover td { background: var(--tint); }
 .apis .api-method.post { color: #92400e; background: rgba(245,158,11,.14); border-color: rgba(245,158,11,.45); }
 [data-theme="dark"] .apis .api-method { color: #86efac; }
 [data-theme="dark"] .apis .api-method.post { color: #fcd34d; }
+
+/* 更新监测页: 延迟散点与事件表 */
+.monitor .monitor-chart circle { fill: var(--calls); opacity: .75; }
+.monitor .monitor-chart circle.over { fill: var(--bad); opacity: .9; }
+.monitor .monitor-chart .threshold { stroke: var(--bad); stroke-dasharray: 5 4; opacity: .65; }
+.monitor .events { max-height: 340px; overflow-y: auto; overscroll-behavior-x: contain; }
