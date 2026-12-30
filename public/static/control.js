@@ -1651,8 +1651,10 @@
           selectedAirport[0] === r.a[0] && selectedAirport[1] === r.a[1])
         tr.className = "is-selected";
       [r.a[2], r.dist === null ? "—" : r.dist.toFixed(2) + " km",
-       r.a[1].toFixed(6) + "°", r.a[0].toFixed(6) + "°"].forEach(function (t) {
-        var td = document.createElement("td"); td.textContent = t; tr.appendChild(td);
+       r.a[1].toFixed(6) + "°", r.a[0].toFixed(6) + "°"].forEach(function (t, idx) {
+        var td = document.createElement("td"); td.textContent = t;
+        if (idx === 0) td.title = t; // 名称列省略号截断时悬停看全名
+        tr.appendChild(td);
       });
       frag.appendChild(tr);
     });

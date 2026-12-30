@@ -330,20 +330,22 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .ctl-conn-row .ctl-search-results:empty{margin-top:0}
 
 /* 区域拒止: 机场选择 (参考位置/筛选/距离排序/双击601) */
-.ctl-airport-bar{flex-wrap:nowrap}
+.ctl-airport-bar{flex-wrap:nowrap;max-width:100%}
+.ctl-airport-bar label,.ctl-airport-bar button{flex:0 0 auto}
 .ctl-airport-bar #ctl-airport-filter{flex:1 1 auto;min-width:0;width:auto}
-.ctl-airport-meta{flex-wrap:nowrap;white-space:nowrap;overflow-x:auto;scrollbar-width:thin}
+.ctl-airport-meta{flex-wrap:wrap;row-gap:2px;max-width:100%}
 .ctl-airport-coord{color:#1a9e4b;font-weight:600}
-.ctl-airport-wrap{max-height:380px;overflow-y:auto;border:1px solid var(--line);border-radius:6px}
-.ctl-airport-table{width:100%;border-collapse:collapse;font-size:12.5px}
-.ctl-airport-table th{position:sticky;top:0;background:#e8f2ff;color:#1677ff;text-align:left;font-weight:700;padding:5px 8px;z-index:1}
+.ctl-airport-wrap{max-height:380px;max-width:100%;box-sizing:border-box;overflow-x:hidden;overflow-y:auto;border:1px solid var(--line);border-radius:6px}
+.ctl-airport-table{width:100%;max-width:100%;table-layout:fixed;border-collapse:collapse;font-size:12.5px}
+.ctl-airport-table th{position:sticky;top:0;background:#e8f2ff;color:#1677ff;text-align:left;font-weight:700;padding:5px 6px;z-index:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 [data-theme=dark] .ctl-airport-table th{background:#12314f}
-.ctl-airport-table td{padding:4px 8px;white-space:nowrap}
+.ctl-airport-table td{padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ctl-airport-table tbody tr{cursor:pointer}
 .ctl-airport-table tbody tr:nth-child(even){background:var(--soft)}
 .ctl-airport-table tbody tr:hover{background:#e8f2ff}
 [data-theme=dark] .ctl-airport-table tbody tr:hover{background:#12314f}
 .ctl-airport-table tbody tr.is-selected{background:#bcd8ff;font-weight:600}
 [data-theme=dark] .ctl-airport-table tbody tr.is-selected{background:#245581}
-.ctl-airport-foot{flex-wrap:nowrap}
-.ctl-airport-selected{color:#1677ff;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctl-airport-foot{flex-wrap:nowrap;max-width:100%}
+.ctl-airport-foot button{flex:0 0 auto}
+.ctl-airport-selected{flex:1 1 auto;min-width:0;color:#1677ff;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
