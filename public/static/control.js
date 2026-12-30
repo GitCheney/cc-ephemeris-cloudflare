@@ -213,6 +213,8 @@
     else if (state.connecting) { badge.dataset.state = "unknown"; text.textContent = "连接中…"; }
     else { badge.dataset.state = "bad"; text.textContent = "未连接"; }
     document.querySelectorAll("[data-need-conn]").forEach(function (n) { n.disabled = !state.ready; });
+    var apBtn = $("ctl-airport-apply");
+    if (apBtn) apBtn.disabled = !state.ready || typeof selectedAirport === "undefined" || !selectedAirport;
     $("ctl-connect").disabled = state.ready || state.connecting;
     $("ctl-disconnect").disabled = !state.ready && !state.connecting;
     renderFreqSwitches(); renderAttenDelay();
@@ -809,6 +811,7 @@
     setText("ctl-cur-cir", fmtNum(hbNum(d,"fCirRadius"))+" m");
     setText("ctl-cur-cycle", fmtNum(hbNum(d,"fCirCycle"))+" s");
     renderAttenDelayMean(); // 600 四频点 + 789 其余频点合并均值, 计数为有数据频点数
+    if (typeof renderAirportMeta === "function") renderAirportMeta();
     /* 发射计时以 600 iFreqSwitchSta 实际开启频点为准 (非 iEmitMode 模式位):
      * 首帧开启记时间戳, 全部关闭清零; 602 切 625 期间频点持续开启不断计时;
      * 秒数用时间戳差计算, 切后台定时器节流不累积误差, 回前台立即刷新 */
@@ -1282,6 +1285,7 @@
     if (sendAutoDelay(v.ns)) log("sys", "自动补偿 " + v.dist.toFixed(1) + " m → " + v.ns.toFixed(3) + " ns");
   }
   $("ctl-delay-auto").addEventListener("change", function () {
+    var apBox = $("ctl-airport-delay-auto"); if (apBox) apBox.checked = this.checked;
     if (this.checked) {
       var v = autoDelayValue();
       if (v) $("ctl-delay-val").value = v.ns.toFixed(3);
@@ -1436,6 +1440,7 @@
       state.activeTab = btn.dataset.tab;
       sync736Loop(); // 切离便携页自动停查, 切回恢复
       if (btn.dataset.tab === "map") drawMap();
+      if (btn.dataset.tab === "deny") renderAirportList();
     });
   });
 
@@ -1581,18 +1586,120 @@
     ]);
   });
 
-  /* 区域拒止 */
-  $("ctl-621-on").addEventListener("click", function () {
-    send("621", { iSwitch: 1 }, "确认打开 GNSS 屏蔽（621）？其开/关通过 602 发射开关实现。");
+  /* 区域拒止: 机场选择。数据 public/static/airports.js
+   * (window.CTL_AIRPORTS, [纬度,经度,名称]); 距参考位置
+   * (模拟位置 dbSimu / 设备定位 dbFix) Haversine 距离升序,
+   * 地球半径 6371.0088 km; 单击选中, 双击或按钮发 601
+   * 设置模拟位置 (高度用当前模拟高度, 无则参考高度)。 */
+  var selectedAirport = null; // [lat, lon, name]
+  function airportRefPos() {
+    var prefix = $("ctl-airport-ref").value === "fix" ? "dbFix" : "dbSimu";
+    var lat = hbNum(state.hb, prefix + "Lat"), lon = hbNum(state.hb, prefix + "Lon");
+    if (lat === null || lon === null) return null;
+    return { lat: lat, lon: lon, alt: hbNum(state.hb, prefix + "Alt") };
+  }
+  function airportDistKm(ref, lat, lon) {
+    var rad = Math.PI / 180;
+    var dLat = (lat - ref.lat) * rad, dLon = (lon - ref.lon) * rad;
+    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(ref.lat * rad) * Math.cos(lat * rad) *
+      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 2 * 6371.0088 * Math.asin(Math.sqrt(a));
+  }
+  /* 参考坐标 + 自动补偿时延均值: 600/789 合并时延均值与
+   * 模拟-定位距离 (Km); 复选与左栏 604「自动」同一状态 */
+  function renderAirportMeta() {
+    var coordEl = $("ctl-airport-coord"), meanEl = $("ctl-airport-delay-mean");
+    if (!coordEl || !meanEl) return;
+    var ref = airportRefPos();
+    coordEl.textContent = ref
+      ? "参考坐标: " + ref.lat.toFixed(6) + "°, " + ref.lon.toFixed(6) + "°, " +
+        (ref.alt === null ? "—" : ref.alt.toFixed(1) + " m")
+      : "参考坐标: —";
+    var avail = availableBits(state.hb), vals = [], tot = 0;
+    FREQS.forEach(function (f) {
+      if (avail && !avail[f[1]]) return;
+      tot++;
+      var v = currentAttenDelay(f[1]).delay;
+      if (v !== null) vals.push(v);
+    });
+    var mean = vals.length ? vals.reduce(function (a, b) { return a + b; }, 0) / vals.length : null;
+    var auto = autoDelayValue();
+    meanEl.textContent = vals.length + "/" + tot + "频点均值 " +
+      (mean === null ? "—" : mean.toFixed(3)) + " ns" +
+      (auto ? " (" + (auto.dist / 1000).toFixed(3) + "Km)" : "");
+    var box = $("ctl-airport-delay-auto"), main = $("ctl-delay-auto");
+    if (box && main && document.activeElement !== box) box.checked = main.checked;
+  }
+  function renderAirportList() {
+    var body = $("ctl-airport-body");
+    if (!body) return;
+    var ref = airportRefPos();
+    var kw = $("ctl-airport-filter").value.trim();
+    var rows = (window.CTL_AIRPORTS || []).filter(function (a) {
+      return !kw || a[2].indexOf(kw) >= 0;
+    }).map(function (a) {
+      return { a: a, dist: ref ? airportDistKm(ref, a[0], a[1]) : null };
+    });
+    if (ref) rows.sort(function (x, y) { return x.dist - y.dist; });
+    body.textContent = "";
+    var frag = document.createDocumentFragment();
+    rows.forEach(function (r) {
+      var tr = document.createElement("tr");
+      tr.dataset.lat = r.a[0]; tr.dataset.lon = r.a[1]; tr.dataset.name = r.a[2];
+      if (selectedAirport && selectedAirport[2] === r.a[2] &&
+          selectedAirport[0] === r.a[0] && selectedAirport[1] === r.a[1])
+        tr.className = "is-selected";
+      [r.a[2], r.dist === null ? "—" : r.dist.toFixed(2) + " km",
+       r.a[1].toFixed(6) + "°", r.a[0].toFixed(6) + "°"].forEach(function (t) {
+        var td = document.createElement("td"); td.textContent = t; tr.appendChild(td);
+      });
+      frag.appendChild(tr);
+    });
+    if (!rows.length) {
+      var tr0 = document.createElement("tr"), td0 = document.createElement("td");
+      td0.colSpan = 4; td0.textContent = "无匹配机场"; tr0.appendChild(td0);
+      frag.appendChild(tr0);
+    }
+    body.appendChild(frag);
+    renderAirportMeta();
+  }
+  function selectAirport(tr) {
+    selectedAirport = [Number(tr.dataset.lat), Number(tr.dataset.lon), tr.dataset.name];
+    document.querySelectorAll("#ctl-airport-body tr").forEach(function (n) {
+      n.classList.toggle("is-selected", n === tr);
+    });
+    $("ctl-airport-selected").textContent = "已选目标: " + selectedAirport[2];
+    $("ctl-airport-apply").disabled = !state.ready;
+  }
+  function applyAirport601() {
+    if (!selectedAirport) { log("err", "未发送 601：未选择机场"); return; }
+    var ref = airportRefPos();
+    var alt = hbNum(state.hb, "dbSimuAlt");
+    if (alt === null && ref) alt = ref.alt;
+    if (alt === null) alt = numOf("ctl-alt");
+    if (alt === null) { log("err", "未发送 601：无模拟/参考高度"); return; }
+    if (send("601", { dbLon: selectedAirport[1], dbLat: selectedAirport[0], dbAlt: alt }))
+      log("sys", "已设置模拟位置为 " + selectedAirport[2]);
+  }
+  $("ctl-airport-body").addEventListener("click", function (e) {
+    var tr = e.target.closest("tr[data-name]"); if (tr) selectAirport(tr);
   });
-  $("ctl-621-off").addEventListener("click", function () { send("621", { iSwitch: 0 }); });
-  $("ctl-deny-602").addEventListener("click", function () {
-    send("602", { iWorkMode: 2, iSwitch: 1 }, "确认全频点打开发射干扰（602 iWorkMode=2）？");
+  $("ctl-airport-body").addEventListener("dblclick", function (e) {
+    var tr = e.target.closest("tr[data-name]");
+    if (tr) { selectAirport(tr); applyAirport601(); }
   });
-  $("ctl-deny-602-off").addEventListener("click", function () {
-    send("602", { iWorkMode: 2, iSwitch: 0 });
+  $("ctl-airport-apply").addEventListener("click", applyAirport601);
+  $("ctl-airport-refresh").addEventListener("click", renderAirportList);
+  $("ctl-airport-ref").addEventListener("change", renderAirportList);
+  $("ctl-airport-filter").addEventListener("input", renderAirportList);
+  /* 自动补偿复选与左栏 604「自动」同步, 走同一处理逻辑 */
+  $("ctl-airport-delay-auto").addEventListener("change", function () {
+    var main = $("ctl-delay-auto");
+    main.checked = this.checked;
+    main.dispatchEvent(new Event("change"));
   });
-  $("ctl-deny-625").addEventListener("click", function () { send("625", { iSwitchLureCtrl: 4 }); });
+  renderAirportList();
 
   /* 圆周参数 610（常用参数） */
   $("ctl-610-apply").addEventListener("click", function () {
