@@ -283,3 +283,8 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .ctl-port-status b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:1100px){.ctl-port-status{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr)}}
 @media (max-width:640px){.ctl-port-status{grid-template-columns:auto minmax(0,1fr)}}
+
+/* 设备类型每行最多 15 个频点, 超出换行, 无横向滚动条 */
+.ctl-freq-line{flex-wrap:wrap;overflow-x:visible;scrollbar-width:none}
+.ctl-freq-list{flex:1 1 auto;min-width:0;flex-wrap:wrap;gap:2px 4px}
+.ctl-freq-break{flex:0 0 100%;height:0}

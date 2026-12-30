@@ -567,14 +567,20 @@
       list.appendChild(note);
       return;
     }
-    FREQS.forEach(function (f) {
-      if (!avail[f[1]]) return;
+    var shown = FREQS.filter(function (f) { return avail[f[1]]; });
+    shown.forEach(function (f, idx) {
       var cnt = freqEphCount(f[1]);
       var tone = cnt === null ? "" : cnt === 0 ? " is-eph-none" : cnt < 3 ? " is-eph-low" : " is-eph-ok";
       var chip = document.createElement("span");
       chip.className = "ctl-freq-chip" + (on[f[1]] ? " is-on" : "") + tone;
       chip.textContent = f[0].replace("GPS-","").replace("BDS-","").replace("GLO-","").replace("GAL-","") + (cnt === null ? "" : "(" + cnt + ")") + " /";
       list.appendChild(chip);
+      /* 每行最多 15 个频点, 超出换行 (21 频点 = 15+6 两行) */
+      if ((idx + 1) % 15 === 0 && idx + 1 < shown.length) {
+        var brk = document.createElement("span");
+        brk.className = "ctl-freq-break";
+        list.appendChild(brk);
+      }
     });
     if (!list.children.length) list.textContent = "—";
   }
