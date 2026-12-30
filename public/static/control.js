@@ -136,18 +136,18 @@
       }
     }
     var frame = buildFrame(code, payload);
-    if (confirmMsg && !window.confirm(confirmMsg + "\n\n将发送：" + frame)) {
+    /* 指令帧仅勾选「指令显示」时才出现在弹窗; 未勾选 confirm 只保留简短确认 */
+    var showCmdEl = $("ctl-show-cmd");
+    var showCmd = !!(showCmdEl && showCmdEl.checked);
+    if (confirmMsg && !window.confirm(showCmd ? confirmMsg + "\n\n将发送：" + frame : confirmMsg)) {
       log("sys", "已取消发送 " + code);
       return false;
     }
     /* 指令显示勾选: 操作指令先弹窗显示帧, 确认再发送; 自动/周期/查询帧 opts.silent 不弹窗 */
-    if (!confirmMsg && !(opts && opts.silent)) {
-      var showCmd = $("ctl-show-cmd");
-      if (showCmd && showCmd.checked &&
-          !window.confirm("将发送指令 " + code + "：\n\n" + frame + "\n\n确认发送？")) {
-        log("sys", "已取消发送 " + code + "（指令显示确认取消）");
-        return false;
-      }
+    if (!confirmMsg && !(opts && opts.silent) && showCmd &&
+        !window.confirm("将发送指令 " + code + "：\n\n" + frame + "\n\n确认发送？")) {
+      log("sys", "已取消发送 " + code + "（指令显示确认取消）");
+      return false;
     }
     state.ws.send(JSON.stringify({ type: "send", frame: frame }));
     log("tx", frame);
