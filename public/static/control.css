@@ -36,6 +36,9 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .ctl-freq-list{display:flex;flex-wrap:wrap;gap:2px 4px;font-weight:600}
 .ctl-freq-chip{white-space:nowrap;color:var(--muted)}
 .ctl-freq-chip.is-on{color:#1677ff}
+.ctl-freq-chip.is-eph-ok{color:#1a9e4b;font-weight:600}
+.ctl-freq-chip.is-eph-low{color:#d48806;font-weight:600}
+.ctl-freq-chip.is-eph-none{color:#e5484d;font-weight:600}
 .ctl-hb{margin:2px 0 0}
 /* 双栏 45/55 */
 .ctl-layout{display:grid;grid-template-columns:minmax(0,45fr) minmax(0,55fr);gap:8px;align-items:start}

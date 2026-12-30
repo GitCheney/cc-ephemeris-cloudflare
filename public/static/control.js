@@ -544,6 +544,40 @@
     return bj.getUTCFullYear() + "-" + p(bj.getUTCMonth() + 1) + "-" + p(bj.getUTCDate()) +
       " " + p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes()) + ":" + p(bj.getUTCSeconds()) + " 北京时间";
   }
+  /* 设备类型行星历数: 789 aFreqInfo<后缀>[0].iSatNum (频点转发卫星数,
+   * aPRN 长度兜底) 优先; 789 无 L1/B1I/G1/E1 四个 1 频点 (协议定义),
+   * 该四频点取 600 iSatNum<后缀>。颜色: 0 红 / 1-2 黄 / >=3 绿。 */
+  function freqEphCount(suffix) {
+    var info = state.freq789[suffix];
+    if (info) {
+      var n = Number(info.iSatNum);
+      if (isFinite(n)) return n;
+      if (Array.isArray(info.aPRN)) return info.aPRN.length;
+    }
+    return FIRST4.indexOf(suffix) >= 0 ? hbNum(state.hb, "iSatNum" + suffix) : null;
+  }
+  function renderFreqList() {
+    var list = $("ctl-freq-list");
+    if (!list) return;
+    list.textContent = "";
+    var avail = availableBits(state.hb), on = onBits(state.hb);
+    if (!avail) {
+      var note = document.createElement("span");
+      note.className = "ctl-note"; note.textContent = "—";
+      list.appendChild(note);
+      return;
+    }
+    FREQS.forEach(function (f) {
+      if (!avail[f[1]]) return;
+      var cnt = freqEphCount(f[1]);
+      var tone = cnt === null ? "" : cnt === 0 ? " is-eph-none" : cnt < 3 ? " is-eph-low" : " is-eph-ok";
+      var chip = document.createElement("span");
+      chip.className = "ctl-freq-chip" + (on[f[1]] ? " is-on" : "") + tone;
+      chip.textContent = f[0].replace("GPS-","").replace("BDS-","").replace("GLO-","").replace("GAL-","") + (cnt === null ? "" : "(" + cnt + ")") + " /";
+      list.appendChild(chip);
+    });
+    if (!list.children.length) list.textContent = "—";
+  }
   function renderStatus() {
     var d = state.hb;
     var grid = $("ctl-status-grid");
@@ -607,23 +641,7 @@
       card.appendChild(n); card.appendChild(v); card.appendChild(m);
       grid.appendChild(card);
     });
-    var list = $("ctl-freq-list");
-    list.textContent = "";
-    if (!avail) {
-      var note = document.createElement("span");
-      note.className = "ctl-note"; note.textContent = "—";
-      list.appendChild(note);
-    } else {
-      FREQS.forEach(function (f) {
-        if (!avail[f[1]]) return;
-        var chip = document.createElement("span");
-        chip.className = "ctl-freq-chip" + (on[f[1]] ? " is-on" : "");
-        var cnt = FIRST4.indexOf(f[1]) >= 0 ? hbNum(d, "iSatNum" + f[1]) : null;
-        chip.textContent = f[0].replace("GPS-","").replace("BDS-","").replace("GLO-","").replace("GAL-","") + (cnt === null ? "" : "(" + cnt + ")") + " /";
-        list.appendChild(chip);
-      });
-      if (!list.children.length) list.textContent = "—";
-    }
+    renderFreqList();
     renderKv($("ctl-device-info"), d ? [
       ["设备编号", hbRaw(d, "sDevNum")], ["硬件版本", hbRaw(d, "sHWVer")],
       ["协议", PROTOCOL_TYPE[hbNum(d, "iProtocol")] || hbRaw(d, "iProtocol")],
@@ -662,13 +680,7 @@
     setText("ctl-cur-init-head", fmtNum(hbNum(d,"fInitSpeedHead"))+"°");
     setText("ctl-cur-cir", fmtNum(hbNum(d,"fCirRadius"))+" m");
     setText("ctl-cur-cycle", fmtNum(hbNum(d,"fCirCycle"))+" s");
-    var meanInfo = function (kind, selId) { var sel=$(selId)?$(selId).value:"ALL", vals=[], tot=0, onN=0;
-      FREQS.forEach(function(f){ if(avail&&!avail[f[1]])return; if(!freqInSel(sel,f[1]))return; tot++; if(on[f[1]])onN++;
-        var c=currentAttenDelay(f[1]); var v=kind==="atten"?c.atten:c.delay; if(v!==null)vals.push(v); });
-      return { mean: vals.length ? (vals.reduce(function(a,b){return a+b;},0)/vals.length) : null, tot: tot, onN: onN }; };
-    var ma=meanInfo("atten","ctl-atten-freq"), md=meanInfo("delay","ctl-delay-freq");
-    setText("ctl-atten-mean", (availCount===null?"":ma.onN+"/"+ma.tot+"频点")+"均值 "+(ma.mean===null?"—":ma.mean.toFixed(2))+" dB");
-    setText("ctl-delay-mean", (availCount===null?"":md.onN+"/"+md.tot+"频点")+"均值 "+(md.mean===null?"—":md.mean.toFixed(3))+" ns");
+    renderAttenDelayMean(); // 600 四频点 + 789 其余频点合并均值, 计数为有数据频点数
     if (emitLabels.length && !state.emitSince) state.emitSince = Date.now();
     if (!emitLabels.length) state.emitSince = 0;
     var emitSec = state.emitSince ? Math.floor((Date.now()-state.emitSince)/1000) : 0;
@@ -734,24 +746,71 @@
     box.textContent = "";
     FREQS.forEach(function (f) { box.appendChild(freqCheckbox(f[1], f[0], state.checked, avail)); });
   }
+  function numVal(v) {
+    if (typeof v === "number" && isFinite(v)) return v;
+    if (typeof v === "string" && v.trim() !== "" && isFinite(Number(v))) return Number(v);
+    return null;
+  }
+  /* 衰减/时延当前值: 600 心跳只有 L1/B1I/G1/E1 四频点 fAtten/fDelay,
+   * 其余频点全部取 789 aFreqInfo<后缀>[0].fAtten/fDelay (739 循环查询);
+   * 两路合并, 789 有值覆盖同频点, 缺字段保留 600 值, 不互相清零闪烁。 */
   function currentAttenDelay(suffix) {
     var d = state.hb, info = state.freq789[suffix];
-    var atten = FIRST4.indexOf(suffix) >= 0 ? hbNum(d, "fAtten" + suffix) : null;
-    var delay = FIRST4.indexOf(suffix) >= 0 ? hbNum(d, "fDelay" + suffix) : null;
+    var atten = hbNum(d, "fAtten" + suffix);
+    var delay = hbNum(d, "fDelay" + suffix);
     if (info) {
-      if (typeof info.fAtten === "number") atten = info.fAtten;
-      if (typeof info.fDelay === "number") delay = info.fDelay;
+      var a = numVal(info.fAtten !== undefined ? info.fAtten : info["fAtten" + suffix]);
+      var dl = numVal(info.fDelay !== undefined ? info.fDelay : info["fDelay" + suffix]);
+      if (a !== null) atten = a;
+      if (dl !== null) delay = dl;
     }
     return { atten: atten, delay: delay };
   }
+  /* 603/604 均值: 选择范围内支持频点为分母, 有当前值 (600+789 合并)
+   * 的频点为分子并参与均值; 600 每秒与 789 回包都调用, 值不变不写 DOM。 */
+  function renderAttenDelayMean() {
+    var avail = availableBits(state.hb);
+    var meanInfo = function (kind, selId) {
+      var sel = $(selId) ? $(selId).value : "ALL", vals = [], tot = 0;
+      FREQS.forEach(function (f) {
+        if (avail && !avail[f[1]]) return;
+        if (!freqInSel(sel, f[1])) return;
+        tot++;
+        var c = currentAttenDelay(f[1]), v = kind === "atten" ? c.atten : c.delay;
+        if (v !== null) vals.push(v);
+      });
+      return { mean: vals.length ? vals.reduce(function (a, b) { return a + b; }, 0) / vals.length : null,
+               tot: tot, dataN: vals.length };
+    };
+    var setText = function (id, v) { var e = $(id); if (e && e.textContent !== String(v)) e.textContent = v; };
+    var ma = meanInfo("atten", "ctl-atten-freq"), md = meanInfo("delay", "ctl-delay-freq");
+    setText("ctl-atten-mean", ma.dataN + "/" + ma.tot + "频点均值 " + (ma.mean === null ? "—" : ma.mean.toFixed(2)) + " dB");
+    setText("ctl-delay-mean", md.dataN + "/" + md.tot + "频点均值 " + (md.mean === null ? "—" : md.mean.toFixed(3)) + " ns");
+  }
   function renderAttenDelay() {
     var body = $("ctl-atten-delay-body"), avail = availableBits(state.hb);
+    /* 已有明细行时只原地更新当前值列 (789 每 5 秒回包), 不重建输入框,
+     * 避免打断编辑与闪烁; 行集合变化 (支持频点变化) 时才重建。 */
+    var rowsNow = FREQS.filter(function (f) { return !avail || avail[f[1]]; });
+    if (!state.hb && !avail) rowsNow = FREQS.slice(0, 4);
+    var existing = body.querySelectorAll("tr[data-suffix]");
+    if (existing.length === rowsNow.length && existing.length &&
+        Array.prototype.every.call(existing, function (tr, i) { return tr.dataset.suffix === rowsNow[i][1]; })) {
+      existing.forEach(function (tr) {
+        var suffix = tr.dataset.suffix, cur = currentAttenDelay(suffix);
+        var tdCur = tr.querySelector(".ctl-cur");
+        var text = "衰减 " + fmtNum(cur.atten) + " dB · 时延 " + fmtNum(cur.delay) + " ns" +
+          (FIRST4.indexOf(suffix) < 0 && !state.freq789[suffix] ? "（739 查询后回填）" : "");
+        if (tdCur && tdCur.textContent !== text) tdCur.textContent = text;
+      });
+      return;
+    }
     body.textContent = "";
     var rows = FREQS.filter(function (f) { return !avail || avail[f[1]]; });
     if (!state.hb && !avail) rows = FREQS.slice(0, 4);
     rows.forEach(function (f) {
       var suffix = f[1], cur = currentAttenDelay(suffix);
-      var tr = document.createElement("tr");
+      var tr = document.createElement("tr"); tr.dataset.suffix = suffix;
       var tdName = document.createElement("td"); tdName.textContent = f[0];
       tr.appendChild(tdName);
       [["attenIn", "603 衰减"], ["delayIn", "604 时延"]].forEach(function (cfg) {
@@ -919,10 +978,23 @@
     } else if (parsed.code === "789") {
       var first789 = !Object.keys(state.freq789).length, filled789 = 0;
       FREQS.forEach(function (f) {
-        var arr = j["iFreqInfo" + f[1]] || j["aFreqInfo" + f[1]];
-        if (Array.isArray(arr) && arr[0] && typeof arr[0] === "object") { state.freq789[f[1]] = arr[0]; filled789++; }
+        var arr = j["aFreqInfo" + f[1]] || j["iFreqInfo" + f[1]];
+        var info = Array.isArray(arr) ? arr[0] : (arr && typeof arr === "object" ? arr : null);
+        var top = {};
+        if (j["fAtten" + f[1]] !== undefined) top.fAtten = j["fAtten" + f[1]];
+        if (j["fDelay" + f[1]] !== undefined) top.fDelay = j["fDelay" + f[1]];
+        if ((info && typeof info === "object") || Object.keys(top).length) {
+          /* 合并而非替换: 本轮缺字段保留上一轮值, 两路不互相覆盖闪烁 */
+          state.freq789[f[1]] = Object.assign({}, state.freq789[f[1]], info || {}, top);
+          filled789++;
+          var cur789 = currentAttenDelay(f[1]);
+          if (state.attenIn[f[1]] === undefined && cur789.atten !== null) state.attenIn[f[1]] = String(cur789.atten);
+          if (state.delayIn[f[1]] === undefined && cur789.delay !== null) state.delayIn[f[1]] = String(cur789.delay);
+        }
       });
-      renderAttenDelay(); // 各频点衰减/时延当前值与明细回填
+      renderAttenDelay(); // 各频点衰减/时延当前值与明细回填 (600 无数据频点取 789)
+      renderAttenDelayMean(); // 789 到达立即刷新 603/604 均值, 不等下一帧 600
+      renderFreqList(); // 设备类型行星历数按 789 iSatNum 刷新
       if (first789 && filled789) log("sys", "789 已回填 " + filled789 + " 个频点"); // 周期回包不刷日志
     }
   }
