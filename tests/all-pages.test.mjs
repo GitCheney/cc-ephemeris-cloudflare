@@ -316,16 +316,27 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
      validJs.includes("room >= NEED_PER_TABLE * 2 + 22") &&
      validJs.includes("Math.ceil(st.all.length / 2)") &&
      validJs.includes("st.wrap.dataset.split === '1'") &&
-     cfValidJs.includes("const SPLIT_SYS = new Set(['GPS', 'BDS', 'GAL', 'GLO']);") &&
+     cfValidJs.includes("const SPLIT_SYS = new Set(['GPS', 'BDS', 'GAL', 'GLO', 'QZSS', 'NAVIC']);") &&
+     validJs.includes("const MIN_ROWS = 2;") &&
      cfValidJs.includes('data-split="${SPLIT_SYS.has(sys) ? 1 : 0}"') &&
      cfValidJs.includes("function dateHtml(bj)") &&
      cfValidJs.includes('<span class="y">${bj.slice(0, 5)}</span>') &&
      cfValidJs.includes('title="${esc(epochBj)}"') &&
-     cfValidJs.includes("import('./valid.js?v=20261231b')") &&
-     validHtml.includes("/static/valid.css?v=20261231b") &&
-     validHtml.includes("/static/cf-valid.js?v=20261231b") &&
+     cfValidJs.includes("import('./valid.js?v=20261231d')") &&
+     validHtml.includes("/static/valid.css?v=20261231d") &&
+     validHtml.includes("/static/cf-valid.js?v=20261231d") &&
      validHtml.includes('id="valid-count"') && validHtml.includes("下载 JSON"),
-    "拆栏不看同组日期跨午夜也拆仅四系统QZSSNavIC单栏左右各半版本号bump");
+    "拆栏不看同组日期跨午夜也拆六系统全拆含QZSSNavIC左右各半版本号bump");
+  const widths = [...validCss.matchAll(/\.split\[data-cols="2"\] th:nth-child\((\d)\) \{ width: ([\d.]+)(%?); \}/g)]
+    .map((m) => [Number(m[1]), Number(m[2])]);
+  ok(widths.length === 8 &&
+     widths.reduce((s, [, w]) => s + w, 0) === 100 &&
+     widths.find(([i]) => i === 2)[1] >= 8.5 &&
+     widths.find(([i]) => i === 7)[1] === 0 &&
+     widths.find(([i]) => i === 3)[1] <= 21 &&
+     widths.find(([i]) => i === 8)[1] <= 20.5 &&
+     validCss.includes('.split[data-cols="2"] tbody td:nth-child(7) { display: none; width: 0; padding: 0; }'),
+    "两栏列宽按可见7列重排合计100数据源归零PRN表头不截断历元接收无空白列");
 }
 
 console.log(`\n${n} assertions passed`);
