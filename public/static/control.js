@@ -47,7 +47,7 @@
     hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
     checked: {}, attenIn: {}, delayIn: {},
     ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null,
-    autoLocal: null, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
+    autoLocal: null, devInfo: {}, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
   };
 
   /* ---------- 日志 ---------- */
@@ -143,6 +143,15 @@
     renderFreqSwitches(); renderAttenDelay();
   }
 
+  /* 设备 SN/版本/授权: 600 sDevNum/sARMVer/sFPGAVer + 631->681 iAuthInfoA/F */
+  function renderDevInfo() {
+    var d = state.devInfo || {};
+    var auth = function (v) { return v === 1 ? "已授权" : v === 0 ? "未授权" : "—"; };
+    var authText = (d.authA === undefined && d.authF === undefined) ? "—"
+      : "ARM " + auth(d.authA) + " / FPGA " + auth(d.authF);
+    $("ctl-dev-info").textContent = "SN " + (d.sn || "—") + " · ARM " + (d.arm || "—") +
+      " · FPGA " + (d.fpga || "—") + " · 授权 " + authText;
+  }
   /* ---------- 本地 IP / 配置持久化 (与 B4 页共用同一配置) ---------- */
   var CFG_KEY = "b4-udp-config-v1";
   function loadCfg() {
@@ -200,7 +209,7 @@
       setTimeout(function () { try { ws.close(); } catch (e) { /* 忽略 */ } }, 150);
     } else if (ws) { try { ws.close(); } catch (e) { /* 忽略 */ } }
     state.ws = null; state.ready = false; state.connecting = false;
-    state.hb = null; state.synced = false; state.freq789 = {};
+    state.hb = null; state.synced = false; state.freq789 = {}; state.devInfo = {}; renderDevInfo();
     $("ctl-login-state").textContent = "未登录";
     renderStatus(); setConnUi();
   }
@@ -238,7 +247,7 @@
           $("ctl-recv-port").value = String(state.boundRecv);
           log("err", "接收端口改为 " + state.boundRecv);
         }
-        state.hb = null; state.synced = false; state.freq789 = {};
+        state.hb = null; state.synced = false; state.freq789 = {}; state.devInfo = {}; renderDevInfo();
         state.loginFrame = buildFrame("619", { sIP: state.localIp, iPort: state.boundRecv });
         state.loginAt = Date.now();
         log("tx", state.loginFrame);
@@ -253,6 +262,8 @@
         clearSearchResults(); // 连接成功后清除搜索结果
         saveCfg(); renderStatus(); setConnUi();
         startVertLoop(); // 垂直速度循环默认开启
+        state.devInfo = {}; renderDevInfo();
+        setTimeout(function () { if (state.ready) send("631", { sSysVer: "SYSVER" }); }, 400); // 查授权 681
         setTimeout(function () { queryConfigParams(); }, 800); // 连接成功后主动查一次 737 配置文件参数
       } else if (msg.type.indexOf("search") === 0) {
         handleSearchMsg(msg);
@@ -270,7 +281,7 @@
       var wasReady = state.ready;
       state.ws = null; state.ready = false; state.connecting = false;
       stopResend(); stopGuard(); stopLoops();
-      state.hb = null; state.synced = false;
+      state.hb = null; state.synced = false; state.devInfo = {}; renderDevInfo();
       if (!opened) log("err", "桥接连接失败");
       else if (wasReady) log("err", "桥接断开");
       $("ctl-login-state").textContent = "未登录";
@@ -768,6 +779,10 @@
     if (!parsed) { log("rx", frame); return; }
     if (parsed.code === "600") {
       state.hb = parsed.json || salvage600(parsed.body); state.hbAt = Date.now();
+      if (state.hb.sDevNum) state.devInfo.sn = String(state.hb.sDevNum);
+      if (state.hb.sARMVer) state.devInfo.arm = String(state.hb.sARMVer);
+      if (state.hb.sFPGAVer) state.devInfo.fpga = String(state.hb.sFPGAVer);
+      renderDevInfo();
       if (!state.synced) { state.synced = true; syncFromHb(); log("sys", "600 心跳已同步"); }
       renderStatus(); setConnUiLight();
       return;
@@ -779,7 +794,14 @@
       log(j.iState === 1 ? "sys" : "err", parsed.code + " 反馈 iState=" + j.iState +
         (j.iState === 1 ? "（成功）" : j.iState === 0 ? "（失败）" : "（不支持）"));
     }
-    if (parsed.code === "682") {
+    if (parsed.code === "681") {
+      if (j.sDevNum) state.devInfo.sn = String(j.sDevNum);
+      if (j.sARMVer) state.devInfo.arm = String(j.sARMVer);
+      if (j.sFPGAVer) state.devInfo.fpga = String(j.sFPGAVer);
+      if (typeof j.iAuthInfoA === "number") state.devInfo.authA = j.iAuthInfoA;
+      if (typeof j.iAuthInfoF === "number") state.devInfo.authF = j.iAuthInfoF;
+      renderDevInfo(); log("sys", "681 系统版本/授权已回填");
+    } else if (parsed.code === "682") {
       if (j.sIP) $("ctl-net-ip").value = j.sIP;
       if (j.sMASK) $("ctl-net-mask").value = j.sMASK;
       if (j.sGATEWAY || j.sGATE) $("ctl-net-gate").value = j.sGATEWAY || j.sGATE;
