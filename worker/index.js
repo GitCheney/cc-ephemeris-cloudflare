@@ -10,7 +10,7 @@
 // 后台管理 (访问统计/存储管理) 见 worker/admin.js, 统计存 D1、对象存 KV。
 
 import {
-  autoCleanTraffic, b4PageVisible, collectEtagChecks,
+  autoCleanTraffic, b4PageVisible, collectEtagChecks, controlPageVisible,
   collectSourceUpdates,
   fetchMonitorHeadDetailed, handleAdmin, readStateValue, recordTraffic,
   trafficRoute, writeStateValue,
@@ -775,24 +775,34 @@ async function handleRequest(request, env) {
     }
 
     // 页面: 转发 assets 静态文件 (/valid?download=1 为 JSON 下载)
-    // B4 协议页面由后台开关控制 (默认显示): 隐藏时 /b4、应用入口
-    // /b4-app 与设备控制 /control 返回 404, 其余页面侧边栏入口
-    // (data-b4-nav 组含 B4 协议 + 设备控制) 一并剥离; 每次请求读
+    // B4 协议与设备控制各由后台独立开关控制 (默认显示): 隐藏时对应
+    // 页面 (/b4、/b4-app 或 /control) 返回 404, 其余页面侧边栏只剥离
+    // 对应入口, 两者都隐藏时整组「协议工具」一并剥离; 每次请求读
     // D1 开关, 切换即时生效。页面响应不缓存, 避免开关延迟。
     if (path in PAGE_FILES && !(path === "/valid" && truthy(q.get("download")))) {
       if (!env.ASSETS) return jsonResponse({ detail: "assets 未绑定" }, 503);
-      const b4Visible = await b4PageVisible(env);
-      if (!b4Visible && (path === "/b4" || path === "/b4-app" || path === "/control")) {
+      const [b4Visible, controlVisible] = await Promise.all([
+        b4PageVisible(env), controlPageVisible(env),
+      ]);
+      if ((!b4Visible && (path === "/b4" || path === "/b4-app"))
+        || (!controlVisible && path === "/control")) {
         return jsonResponse({ detail: "not found", path }, 404);
       }
       const assetUrl = new URL(PAGE_FILES[path], url.origin);
       const asset = await env.ASSETS.fetch(new Request(assetUrl, request));
       if (path === "/b4-app" || !asset.ok) return asset;
       let html = await asset.text();
-      if (!b4Visible) {
+      if (!b4Visible && !controlVisible) {
         html = html.replace(
           /<div class="nav-group" data-b4-nav>[\s\S]*?<\/div>\n/, "",
         );
+      } else {
+        if (!b4Visible) {
+          html = html.replace(/\s*<a class="nav-link" href="\/b4"[^>]*>[\s\S]*?<\/a>/, "");
+        }
+        if (!controlVisible) {
+          html = html.replace(/\s*<a class="nav-link" href="\/control"[^>]*>[\s\S]*?<\/a>/, "");
+        }
       }
       const headers = new Headers(asset.headers);
       headers.set("cache-control", "no-cache");

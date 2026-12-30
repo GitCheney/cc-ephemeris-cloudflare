@@ -261,19 +261,26 @@ async function retentionPolicy(env) {
   return PERIODS.includes(days) ? days : 0;
 }
 
-// B4 协议页面显示开关: state 表 key=b4_page_visible, 缺省(无记录)=显示。
+// 页面显示开关: state 表 key=<feature>_page_visible, 缺省(无记录)=显示。
 // settings 表只存统计密钥, 通用开关复用既有 state key/value 表。
-export async function b4PageVisible(env) {
+// B4 协议与设备控制各自独立开关, 互不影响。
+async function pageVisible(env, key) {
   if (!env.DB) return true;
   try {
     await ensureDb(env);
     const row = await env.DB.prepare(
-      "SELECT value FROM state WHERE key='b4_page_visible'",
-    ).first();
+      "SELECT value FROM state WHERE key=?",
+    ).bind(key).first();
     return row?.value !== "0";
   } catch {
     return true; // D1 暂不可用时默认显示, 不误关页面
   }
+}
+export function b4PageVisible(env) {
+  return pageVisible(env, "b4_page_visible");
+}
+export function controlPageVisible(env) {
+  return pageVisible(env, "control_page_visible");
 }
 
 // 通用 state key/value 读写 (同步状态复用既有 state 表)。
@@ -506,8 +513,10 @@ async function dashboardPage(report, env, token) {
     ).join("\n          ")
     : '<tr><td colspan="5">暂无记录</td></tr>';
   const b4Visible = await b4PageVisible(env);
+  const controlVisible = await controlPageVisible(env);
   const b4Issued = Math.floor(Date.now() / 1000);
   const b4Signature = await proof(token, `b4-visible:${b4Visible ? 1 : 0}`, b4Issued, "");
+  const controlSignature = await proof(token, `control-visible:${controlVisible ? 1 : 0}`, b4Issued, "");
   const body = `  <main class="dashboard">
     <div class="heading">
       <div><h1>访问分析</h1><p>北京时间 · ${stamp} 更新</p></div>
@@ -521,12 +530,21 @@ async function dashboardPage(report, env, token) {
     </div>
     <section class="glass" aria-label="页面显示">
       <div class="row">
-        <div><strong>B4 协议页面 · ${b4Visible ? "显示中" : "已隐藏"}</strong><p>控制侧边栏「B4 协议」「设备控制」入口与 /b4、/control 页面是否对外显示，切换后即时生效。</p></div>
+        <div><strong>B4 协议页面 · ${b4Visible ? "显示中" : "已隐藏"}</strong><p>控制侧边栏「B4 协议」入口与 /b4 页面是否对外显示，切换后即时生效。</p></div>
         <form action="/admin/features/b4" method="post">
           <input type="hidden" name="issued" value="${b4Issued}">
           <input type="hidden" name="signature" value="${b4Signature}">
           <input type="hidden" name="visible" value="${b4Visible ? 0 : 1}">
           <button class="refresh">${b4Visible ? "隐藏 B4 页面" : "显示 B4 页面"}</button>
+        </form>
+      </div>
+      <div class="row">
+        <div><strong>设备控制页面 · ${controlVisible ? "显示中" : "已隐藏"}</strong><p>控制侧边栏「设备控制」入口与 /control 页面是否对外显示，切换后即时生效。</p></div>
+        <form action="/admin/features/control" method="post">
+          <input type="hidden" name="issued" value="${b4Issued}">
+          <input type="hidden" name="signature" value="${controlSignature}">
+          <input type="hidden" name="visible" value="${controlVisible ? 0 : 1}">
+          <button class="refresh">${controlVisible ? "隐藏设备控制" : "显示设备控制"}</button>
         </form>
       </div>
     </section>
@@ -1621,20 +1639,23 @@ async function handleAdminInner(request, env) {
     return dashboardPage(await trafficReport(env, parseInt(days, 10), now), env, token);
   }
 
-  if (path === "/admin/features/b4" && request.method === "POST") {
+  const featureMatch = path.match(/^\/admin\/features\/(b4|control)$/);
+  if (featureMatch && request.method === "POST") {
+    const feature = featureMatch[1];
     const form = await request.formData();
     const visible = form.get("visible");
     const issued = parseInt(form.get("issued") || "0", 10) || 0;
     if (!["0", "1"].includes(visible)) return textResponse("开关值无效。", 400);
-    const current = await b4PageVisible(env);
-    const expected = await proof(token, `b4-visible:${current ? 1 : 0}`, issued, "");
+    const current = feature === "b4"
+      ? await b4PageVisible(env) : await controlPageVisible(env);
+    const expected = await proof(token, `${feature}-visible:${current ? 1 : 0}`, issued, "");
     if (!(await validProof(form.get("signature"), issued, expected, now))) {
       return textResponse("设置已变化或表单已过期，请刷新后重试。", 409);
     }
     await env.DB.prepare(
-      "INSERT INTO state VALUES('b4_page_visible', ?) "
+      "INSERT INTO state VALUES(?, ?) "
       + "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-    ).bind(visible).run();
+    ).bind(`${feature}_page_visible`, visible).run();
     return redirect("/admin");
   }
 
@@ -1779,7 +1800,8 @@ export async function handleAdmin(request, env) {
   )) {
     response = textResponse("不允许跨站操作", 403);
   } else if (request.method === "POST" && [
-    "/admin/login", "/admin/features/b4", "/admin/storage/cleanup",
+    "/admin/login", "/admin/features/b4", "/admin/features/control",
+    "/admin/storage/cleanup",
     "/admin/storage/policy", "/admin/storage/delete",
   ].includes(url.pathname)) {
     const contentType = (request.headers.get("content-type") || "").split(";")[0];
