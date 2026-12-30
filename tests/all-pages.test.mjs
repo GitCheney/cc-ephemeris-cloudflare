@@ -113,9 +113,10 @@ ok(res.status === 303 && res.headers.get("location") === "/admin/login", "未登
 res = await get("/control");
 const ctlHtml = await res.text();
 ok(res.status === 200, "/control 200");
-for (const kw of ["设备控制", "系统状态", "发射模式", "设备频点", "发射控制",
-  "功率衰减", "通道时延", "连接与设备管理", "常用参数", "定向驱离", "区域拒止",
-  "圆周运动", "定点诱骗", "便携式诱骗控制", "位置地图", "未实现"])
+for (const kw of ["设备控制", "系统状态", "发射模式", "设备类型", "602/625诱骗信号发射",
+  "603/702 信号衰减", "604 信号时延", "位置与设备管理参数", "常用参数操作", "定向驱离", "区域拒止",
+  "圆周运动", "定点诱骗", "便携式诱骗控制", "位置地图", "查询心跳636", "全频点", "任意频点",
+  "自动补偿时延", "模拟位置(显示模式)", "便携式诱骗控制已锁定", "速度挡位", "功率挡位", "修改IP"])
   ok(ctlHtml.includes(kw), `设备控制页含 ${kw}`);
 ok(ctlHtml.includes('aria-current="page"') && ctlHtml.includes('href="/control"'), "设备控制页导航高亮当前页");
 ok(ctlHtml.includes('rel="canonical" href="https://eph.bot-chat.eu.org/control"'), "设备控制页 canonical");
@@ -131,7 +132,7 @@ for (const kw of ["ws://127.0.0.1:", '"619"', "15000", "window.confirm",
   "iFreqSignalEn", "sTsSyncSta", "iDevType", "data-need-conn"])
   ok(ctlJs.includes(kw), `control.js 含 ${kw}`);
 ok(existsSync(pub("/static/control.css")), "control.css 存在");
-ok(readFileSync(pub("/static/control.css"), "utf8").includes("@media (max-width: 1180px)"),
+ok(readFileSync(pub("/static/control.css"), "utf8").includes("@media (max-width:1180px)"),
   "control.css 窄屏单列断点");
 
 // 后台 B4 开关隐藏: /control 与 /b4 一并 404, 侧边栏入口整组剥离; 恢复后回来
