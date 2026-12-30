@@ -276,4 +276,15 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
     "机场距离与截图一致双流10.93天府46.88江北267.18km");
 }
 
+{ // 机场表无横向滚动条: 固定布局+列宽分配+名称省略+overflow-x hidden, 纵向保留
+  const ctlCss = readFileSync(pub("/static/control.css"), "utf8");
+  ok(ctlCss.includes(".ctl-airport-wrap{max-height:380px;max-width:100%;box-sizing:border-box;overflow-x:hidden;overflow-y:auto") &&
+     ctlCss.includes(".ctl-airport-table{width:100%;max-width:100%;table-layout:fixed") &&
+     ctlCss.includes(".ctl-airport-table td{padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}") &&
+     !ctlCss.includes(".ctl-airport-meta{flex-wrap:nowrap;white-space:nowrap;overflow-x:auto") &&
+     ctlHtml.includes('<colgroup><col style="width:44%"><col style="width:18%"><col style="width:19%"><col style="width:19%"></colgroup>') &&
+     ctlJs.includes("if (idx === 0) td.title = t"),
+    "机场表自适应容器无横向滚动条名称省略悬停全名纵向滚动保留");
+}
+
 console.log(`\n${n} assertions passed`);
