@@ -250,7 +250,9 @@
           }
         }, 15000);
         $("ctl-login-state").textContent = "已登录 " + state.localIp + ":" + state.boundRecv;
+        clearSearchResults(); // 连接成功后清除搜索结果
         saveCfg(); renderStatus(); setConnUi();
+        startVertLoop(); // 垂直速度循环默认开启
         setTimeout(queryConfigSwitch, 800); // 737 查 file_cfg_sw 真实状态
       } else if (msg.type.indexOf("search") === 0) {
         handleSearchMsg(msg);
@@ -281,6 +283,15 @@
 
   /* ---------- 局域网搜索: 桥接广播 632, 收 682/681 ---------- */
   var searchState = null;
+  function clearSearchResults() {
+    if (searchState && searchState.ws && searchState.ws !== state.ws) {
+      try { searchState.ws.close(); } catch (e) { /* 忽略 */ }
+    }
+    searchState = null;
+    var btn = $("ctl-search");
+    btn.disabled = false; btn.textContent = "搜索";
+    $("ctl-search-results").textContent = "";
+  }
   function renderSearchResults() {
     var box = $("ctl-search-results");
     box.textContent = "";
@@ -295,6 +306,7 @@
       b.textContent = d.ip + (d.sDevNum ? " · " + d.sDevNum : "");
       b.addEventListener("click", function () {
         $("ctl-host").value = d.ip; saveCfg();
+        clearSearchResults(); // 点选填入后清除搜索结果
       });
       box.appendChild(b);
     });
@@ -1099,15 +1111,22 @@
     return true;
   }
   $("ctl-701-apply").addEventListener("click", send701);
-  /* 垂直速度循环发送 701 (1 s), 取消复选停止 */
+  /* 垂直速度循环发送 701 (1 s): 默认勾选, 连接成功自动开始, 取消复选/断开停止 */
+  function startVertLoop() {
+    stopVert();
+    if (!$("ctl-vert-auto").checked || !state.ready) return;
+    if (!send701()) { $("ctl-vert-auto").checked = false; return; }
+    state.vertTimer = setInterval(function () {
+      if (!state.ready) { stopVert(); return; }
+      if (!send701()) { stopVert(); $("ctl-vert-auto").checked = false; }
+    }, 1000);
+    log("sys", "垂直速度循环发送 701（1 s）");
+  }
   $("ctl-vert-auto").addEventListener("change", function () {
     stopVert();
     if (!this.checked) { log("sys", "垂直速度循环已停止"); return; }
-    if (!send701()) { this.checked = false; return; }
-    state.vertTimer = setInterval(function () {
-      if (!state.ready || !send701()) { stopVert(); $("ctl-vert-auto").checked = false; }
-    }, 1000);
-    log("sys", "垂直速度循环发送 701（1 s）");
+    if (!state.ready) { log("sys", "垂直速度循环已开启，连接后自动发送"); return; }
+    startVertLoop();
   });
   function stopVert() {
     if (state.vertTimer) { clearInterval(state.vertTimer); state.vertTimer = null; }
@@ -1554,7 +1573,7 @@
   function stopLoops() {
     stopSyncLoc(); stopEphLoad(true);
     if (typeof stopVert === "function") stopVert();
-    ["ctl-syncloc-check", "ctl-ephload-check", "ctl-vert-auto"].forEach(function (id) {
+    ["ctl-syncloc-check", "ctl-ephload-check"].forEach(function (id) {
       var el = $(id); if (el) el.checked = false;
     });
     var es = $("ctl-ephload-state"); if (es) es.textContent = "—";
