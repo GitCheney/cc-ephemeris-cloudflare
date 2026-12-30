@@ -1408,9 +1408,11 @@
     if (!date || isNaN(date)) { log("err", "未发送 613：请先填写手动时间"); return; }
     if (send613(date)) log("sys", "时间设置已下发 " + v.replace("T", " "));
   });
-  $("ctl-reboot").addEventListener("click", function () {
+  function reboot605() {
     send("605", { sReboot: "REBOOT" }, "确认重启设备（605）？重启期间心跳与发射将中断。");
-  });
+  }
+  $("ctl-reboot").addEventListener("click", reboot605);
+  $("ctl-reboot-top").addEventListener("click", reboot605);
 
   /* ---------- 右栏页签 ---------- */
   document.querySelectorAll("[data-tab]").forEach(function (btn) {
