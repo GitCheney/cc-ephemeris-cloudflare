@@ -47,7 +47,7 @@
     hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
     checked: {}, attenIn: {}, delayIn: {},
     ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null, activeTab: "common", q736Timer: null,
-    q739Timer: null, q739Delay: null, p786At: 0,
+    q739Timer: null, q739Delay: null, p786At: 0, pending602: null, emit625: null, emitBoth602: false,
     autoLocal: null, devInfo: {}, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
   };
 
@@ -93,11 +93,47 @@
       (typeof payload.iSwitchEmitAsType === "number" && payload.iSwitchEmitAsType !== 0);
     return false;
   }
-  /* 发射类操作 confirm 确认后再发; 未连接一律拦截并提示。 */
-  function send(code, payload, confirmMsg) {
+  /* 602 开发射的 625 等价载荷: 全频点 iSwitchEmit=1,
+   * 预设/任意频点 iSwitch<后缀>=1 转 iSwitchEmitAsType 位图 (与 iDevType 同 Bit 序) */
+  function fallback625Payload(payload) {
+    if (payload.iSwitch === 1) return { payload: { iSwitchEmit: 1 }, desc: "全频点" };
+    var bits = 0, names = [];
+    FREQS.forEach(function (f, i) {
+      if (payload["iSwitch" + f[1]] === 1) { bits |= (1 << i); names.push(f[0]); }
+    });
+    if (!bits) return null;
+    return { payload: { iSwitchEmitAsType: bits >>> 0 }, desc: names.join("、") };
+  }
+  function is602Off(payload) {
+    var hasOff = false;
+    for (var k in payload) {
+      if (k.indexOf("iSwitch") !== 0) continue;
+      if (payload[k] === 1) return false;
+      if (payload[k] === 0) hasOff = true;
+    }
+    return hasOff;
+  }
+  /* 发射类操作 confirm 确认后再发; 未连接一律拦截并提示。
+   * 602 开发射先记 pending602, 反馈 652 iState=0/2 时立即切 625 (见 handlePacket);
+   * 已切 625 发射时, 602 关发射自动改用 625 关。 */
+  function send(code, payload, confirmMsg, opts) {
     if (!state.ready || !state.ws || state.ws.readyState !== WebSocket.OPEN) {
       log("err", "未连接，未发送 " + code);
       return false;
+    }
+    if (code === "602" && is602Off(payload)) {
+      state.pending602 = null; // 用户已关, 迟到失败反馈不再自动开发射
+      if (state.emit625) {
+        var off625 = payload.iSwitch === 0 || state.emit625.iSwitchEmit === 1
+          ? { iSwitchEmit: 0 } : { iSwitchEmitAsType: 0 };
+        state.emit625 = null;
+        log("sys", "当前为 625 发射（602 失败后自动切换），改用 625 关发射");
+        var ok625 = send("625", off625);
+        if (!state.emitBoth602) return ok625;
+        state.emitBoth602 = false; // 切换后 602 又成功开发射过, 625/602 都关
+      } else {
+        state.emitBoth602 = false;
+      }
     }
     var frame = buildFrame(code, payload);
     if (confirmMsg && !window.confirm(confirmMsg + "\n\n将发送：" + frame)) {
@@ -106,8 +142,36 @@
     }
     state.ws.send(JSON.stringify({ type: "send", frame: frame }));
     log("tx", frame);
-    if (isEmitOn(code, payload) && typeof applyAutoDelayOnEmit === "function") applyAutoDelayOnEmit();
+    if (code === "602" && isEmitOn(code, payload)) {
+      var fb = fallback625Payload(payload);
+      state.pending602 = fb ? { payload625: fb.payload, desc: fb.desc, at: Date.now() } : null;
+    }
+    if (code === "625") {
+      if (isEmitOn(code, payload)) state.pending602 = null;
+      else if (payload.iSwitchEmit === 0 || payload.iSwitchEmitAsType === 0) state.emit625 = null;
+    }
+    if (isEmitOn(code, payload) && !(opts && opts.noAutoDelay) &&
+        typeof applyAutoDelayOnEmit === "function") applyAutoDelayOnEmit();
     return true;
+  }
+  /* 602 反馈 (652, 兼容 602 回显帧) iState: 1 成功不切换;
+   * 0 失败 / 2 不支持立即改用 625 发射, 不再二次确认 (开发射已确认过) */
+  function handle602Feedback(code, iState) {
+    if (code !== "652" && code !== "602") return;
+    var pending = state.pending602;
+    if (!pending) return;
+    if (Date.now() - pending.at > 10000) { state.pending602 = null; return; }
+    if (iState === 1) { state.pending602 = null; if (state.emit625) state.emitBoth602 = true; return; }
+    if (iState !== 0 && iState !== 2) return;
+    state.pending602 = null;
+    log("err", "602 反馈 iState=" + iState + (iState === 0 ? "（失败）" : "（不支持）") +
+      "，立即切换 625 发射（" + pending.desc + "）");
+    if (send("625", pending.payload625, null, { noAutoDelay: true })) {
+      state.emit625 = pending.payload625;
+      log("sys", "已切换 625 发射，关发射将自动用 625");
+    } else {
+      log("err", "切换 625 发射失败（未连接）");
+    }
   }
   function sendRawFrame(frame) {
     if (!state.ready || !state.ws || state.ws.readyState !== WebSocket.OPEN) return false;
@@ -950,9 +1014,12 @@
     if (parsed.code !== "786" && parsed.code !== "789") log("rx", frame); // 786/789 周期查询回包只回填, 不刷日志
     var j = parsed.json;
     if (!j) return;
-    if (typeof j.iState === "number" && parsed.code !== "786" && parsed.code !== "789") {
-      log(j.iState === 1 ? "sys" : "err", parsed.code + " 反馈 iState=" + j.iState +
-        (j.iState === 1 ? "（成功）" : j.iState === 0 ? "（失败）" : "（不支持）"));
+    var iStateNum = typeof j.iState === "number" ? j.iState
+      : (typeof j.iState === "string" && j.iState.trim() !== "" ? Number(j.iState) : NaN);
+    if (Number.isFinite(iStateNum) && parsed.code !== "786" && parsed.code !== "789") {
+      log(iStateNum === 1 ? "sys" : "err", parsed.code + " 反馈 iState=" + iStateNum +
+        (iStateNum === 1 ? "（成功）" : iStateNum === 0 ? "（失败）" : "（不支持）"));
+      handle602Feedback(parsed.code, iStateNum);
     }
     applyDevInfo(j, parsed.body); // 任意反馈帧带 SN/版本/授权都回填 (681/682 等)
     if (parsed.code === "681") {
@@ -1025,7 +1092,7 @@
     $("ctl-tone-g1-wrap").hidden = !tone;
     $("ctl-tone-g2-wrap").hidden = !tone;
   });
-  $("ctl-602-apply").addEventListener("click", function () {
+  $("ctl-any-emit").addEventListener("click", function () {
     var avail = availableBits(state.hb);
     var payload = { iWorkMode: workMode() }, anyOn = [];
     FREQS.forEach(function (f) {
@@ -1041,32 +1108,24 @@
       if (!avail || avail.G1) payload.iToneG1Chan = g1;
       if (!avail || avail.G2) payload.iToneG2Chan = g2;
     }
-    send("602", payload, anyOn.length ?
-      "确认按单频点开关发射（602，工作模式 " + workMode() + "）？开启频点：" + anyOn.join("、") : null);
-  });
-  $("ctl-602-all-on").addEventListener("click", function () {
-    send("602", { iWorkMode: workMode(), iSwitch: 1 },
-      "确认全频点打开发射（602 iSwitch=1，工作模式 " + workMode() + "）？");
-  });
-  $("ctl-602-all-off").addEventListener("click", function () {
-    send("602", { iWorkMode: workMode(), iSwitch: 0 });
+    if (!anyOn.length) { log("err", "未发送：未勾选任何频点"); return; }
+    send("602", payload,
+      "确认按勾选频点发射（工作模式 " + workMode() + "）？开启频点：" + anyOn.join("、"));
   });
   $("ctl-sync-switches").addEventListener("click", function () { syncFromHb(); log("sys", "600 已同步"); });
-  $("ctl-702-filecfg-on").addEventListener("click", function () {
-    if (send("702", { Config: "[file_cfg_sw = 1]" })) scheduleConfigQuery();
+  $("ctl-any-off").addEventListener("click", function () {
+    send("602", { iWorkMode: workMode(), iSwitch: 0 }); // 已切625时 send 内自动改625关
+    send("625", { iSwitchEmit: 0, iSwitchEmitAsType: 0 }); // 便携625发射一并关闭
   });
   function send625Emit(on) {
     send("625", { iSwitchEmit: on ? 1 : 0 },
       on ? "确认开启便携发射（625 iSwitchEmit=1）？须已先选功能且 file_cfg_sw=1。" : null);
   }
-  $("ctl-625-on").addEventListener("click", function () { send625Emit(true); });
-  $("ctl-625-off").addEventListener("click", function () { send625Emit(false); });
   function send625Bitmap() {
     var bits = checkedBitmap(state.checked);
     send("625", { iSwitchEmitAsType: bits },
       bits ? "确认按分频点位图发射（625 iSwitchEmitAsType=" + bits + "）？" : null);
   }
-  $("ctl-625-bitmap").addEventListener("click", send625Bitmap);
   $("ctl-portable-bitmap").addEventListener("click", send625Bitmap);
   $("ctl-portable-on").addEventListener("click", function () { send625Emit(true); });
   $("ctl-portable-off").addEventListener("click", function () { send625Emit(false); });
@@ -2049,6 +2108,7 @@
     });
     var es = $("ctl-ephload-state"); if (es) es.textContent = "—";
     state.fileCfg = null; state.autoLocal = null; state.config787 = {}; state.p786At = 0;
+    state.pending602 = null; state.emit625 = null; state.emitBoth602 = false;
     ["ctl-filecfg-state", "ctl-syncloc-state", "ctl-p-speed", "ctl-p-power"].forEach(function (id) {
       var el = $(id); if (el) el.textContent = "—";
     });
