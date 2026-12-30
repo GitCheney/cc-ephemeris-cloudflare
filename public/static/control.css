@@ -211,3 +211,31 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .ctl-search-results{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1 1 100%;min-width:0}
 .ctl-search-results:empty{display:none}
 .ctl-search-dev{white-space:nowrap}
+
+#ctl-ephload-system{max-width:112px}
+.ctl-lockbar[hidden]{display:none}
+
+/* 配置参数工具面板 (默认折叠) */
+.ctl-config-tool{border:1px solid var(--line,#cbd5e1);border-radius:8px;padding:8px;margin:8px 0}
+.ctl-config-tool[hidden]{display:none}
+.ctl-config-top{flex-wrap:wrap}
+.ctl-config-status{color:#16a34a;font-size:12.5px}
+.ctl-config-tabs{display:flex;gap:2px;border-bottom:1px solid var(--line,#cbd5e1);margin:6px 0}
+.ctl-config-tabs button{border:0;background:none;padding:5px 12px;cursor:pointer;color:inherit;font-size:13px}
+.ctl-config-tabs button.is-active{color:#2563eb;border-bottom:2px solid #2563eb;font-weight:700}
+.ctl-config-grid{display:grid;grid-template-columns:minmax(430px,1.7fr) minmax(190px,.75fr) minmax(230px,.9fr);gap:8px;align-items:start}
+.ctl-config-tool fieldset{border:1px solid var(--line,#cbd5e1);border-radius:8px;padding:6px 8px 8px;margin:0;min-width:0}
+.ctl-config-tool legend{font-weight:700;padding:0 4px;font-size:13px}
+.ctl-config-table{border-collapse:collapse;width:100%;font-size:12px}
+.ctl-config-table th,.ctl-config-table td{padding:2px 3px;text-align:left;white-space:nowrap}
+.ctl-config-table input{width:64px;height:26px}
+.ctl-cfg-cur,.ctl-config-kv b,.ctl-config-switch b{color:#2563eb;font-weight:600}
+.ctl-config-kv{display:grid;grid-template-columns:auto 72px 44px;gap:5px 7px;align-items:center;font-size:12.5px}
+.ctl-config-kv input{width:72px;height:26px}
+.ctl-config-write{margin-top:6px}
+.ctl-config-switch{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px!important;font-size:13px}
+.ctl-config-switch select{height:28px;min-width:110px}
+.ctl-config-switch .btn{flex:1;min-width:110px}
+.ctl-config-nofly{display:block;font-size:12.5px}
+.ctl-config-nofly textarea{display:block;width:100%;box-sizing:border-box;margin-top:4px;font-family:monospace}
+@media (max-width:1180px){.ctl-config-grid{grid-template-columns:1fr}}

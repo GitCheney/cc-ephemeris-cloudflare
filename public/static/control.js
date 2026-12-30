@@ -46,8 +46,8 @@
     boundRecv: 9020, loginFrame: "", resendTimer: null, loginAt: 0,
     hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
     checked: {}, checked628: {}, attenIn: {}, delayIn: {},
-    syncLocTimer: null, lastSync601: null, lastSync601At: 0,
     ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null,
+    autoLocal: null, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
   };
 
   /* ---------- 日志 ---------- */
@@ -253,7 +253,7 @@
         clearSearchResults(); // 连接成功后清除搜索结果
         saveCfg(); renderStatus(); setConnUi();
         startVertLoop(); // 垂直速度循环默认开启
-        setTimeout(queryConfigSwitch, 800); // 737 查 file_cfg_sw 真实状态
+        setTimeout(function () { queryConfigParams(); }, 800); // 连接成功后主动查一次 737 配置文件参数
       } else if (msg.type.indexOf("search") === 0) {
         handleSearchMsg(msg);
       } else if (msg.type === "packet") {
@@ -806,6 +806,7 @@
       st786("ctl-p-recv", rcv[j.iDevRcvRequest] || hbRaw(j, "iDevRcvRequest"));
       st786("ctl-p-warn", warn[j.iDevWarnRequest] || hbRaw(j, "iDevWarnRequest"));
       st786("ctl-p-mode", mode[j.iDevModeRequest] || hbRaw(j, "iDevModeRequest"));
+      applyGearSelection(j.iDevSpeedGearRequest, j.iDevPowerGearRequest);
       renderKv($("ctl-786-info"), [
         ["运行状态", run[j.iDevRunRequest] || hbRaw(j, "iDevRunRequest")],
         ["发射状态", emit[j.iDevEmitRequest] || hbRaw(j, "iDevEmitRequest")],
@@ -815,11 +816,7 @@
         ["功率/速度档位", hbRaw(j, "iDevPowerGearRequest") + " / " + hbRaw(j, "iDevSpeedGearRequest")],
       ]);
     } else if (parsed.code === "787") {
-      if ("file_cfg_sw" in j) applyFileCfg(j.file_cfg_sw);
-      if ("auto_local_sw" in j) {
-        var al = $("ctl-auto-local");
-        if (al) al.value = (j.auto_local_sw === true || j.auto_local_sw === "true" || Number(j.auto_local_sw) === 1) ? "1" : "0";
-      }
+      applyConfig787(j);
       var pairs = Object.keys(j).filter(function (k) { return k !== "sDevNum" && k !== "iState"; })
         .slice(0, 24).map(function (k) { return [k, hbRaw(j, k)]; });
       renderKv($("ctl-787-info"), pairs.length ? pairs : [["787 反馈", "无参数字段"]]);
@@ -881,7 +878,7 @@
   });
   $("ctl-sync-switches").addEventListener("click", function () { syncFromHb(); log("sys", "600 已同步"); });
   $("ctl-702-filecfg-on").addEventListener("click", function () {
-    if (send("702", { Config: "[file_cfg_sw = 1]" })) setTimeout(queryConfigSwitch, 600);
+    if (send("702", { Config: "[file_cfg_sw = 1]" })) scheduleConfigQuery();
   });
   function send625Emit(on) {
     send("625", { iSwitchEmit: on ? 1 : 0 },
@@ -994,6 +991,7 @@
       if (send("702", payload)) sent++;
     });
     if (!sent) log("err", "未发送 702 " + section + "：没有已填写的参数");
+    else scheduleConfigQuery(); // 702 发送后复查 737, 以 787 真实值回填
     return sent;
   }
   $("ctl-702-range").addEventListener("click", function () {
@@ -1005,10 +1003,11 @@
       ["out_dist[" + gear + "]", numOf("ctl-range-dist")],
     ]);
   });
-  $("ctl-702-save").addEventListener("click", function () { send("702", { save: 1 }); });
-  $("ctl-737-lure").addEventListener("click", function () { send("737", { iLureParmRequest: 1 }); });
+  $("ctl-702-save").addEventListener("click", function () { if (send("702", { save: 1 })) scheduleConfigQuery(); });
+  $("ctl-737-lure").addEventListener("click", function () { queryConfigParams(true); });
   $("ctl-737-nofly").addEventListener("click", function () { send("737", { iNoFlyParmRequest: 1 }); });
-  $("ctl-737-config").addEventListener("click", function () { send("737", { iConfigSwitchParmRequest: 1 }); });
+  $("ctl-737-config").addEventListener("click", function () { queryConfigParams(true); });
+  $("ctl-query-config").addEventListener("click", function () { queryConfigParams(true); });
   var q736 = $("ctl-query-736"); if (q736) q736.addEventListener("click", function () {
     send("736", { iDevRunRequest: 1, iDevEmitRequest: 1, iDevRcvRequest: 1, iDevWarnRequest: 1,
       iDevModeRequest: 1, iDevPowerGearRequest: 1, iDevSpeedGearRequest: 1 });
@@ -1201,10 +1200,10 @@
     send("625", p);
   });
   $("ctl-702-config").addEventListener("click", function () {
-    if (send702("Config", [
+    send702("Config", [
       ["file_cfg_sw", $("ctl-file-cfg").value],
       ["auto_local_sw", $("ctl-auto-local").value],
-    ])) setTimeout(queryConfigSwitch, 600);
+    ]);
   });
   $("ctl-702-speed").addEventListener("click", function () {
     send702("Speed Gear Setting", [
@@ -1425,25 +1424,32 @@
   });
   $("ctl-filecfg-check").addEventListener("change", function(){
     if(!send("702",{Config:"[file_cfg_sw = "+(this.checked?1:0)+"]"})) { this.checked=!this.checked; return; }
-    setTimeout(queryConfigSwitch, 600); // 发送后复查真实状态
+    scheduleConfigQuery(); // 发送后复查真实状态
   });
   $("ctl-pos-input").addEventListener("change", function(){
     if(!this.checked) renderStatus();
   });
   $("ctl-syncloc-check").addEventListener("change", function(){
-    if (this.checked) startSyncLoc(); else stopSyncLoc();
+    if(!send("702",{Config:"[auto_local_sw = "+(this.checked?1:0)+"]"})) { this.checked=!this.checked; return; }
+    scheduleConfigQuery(); // 同步定位使能走 702 auto_local_sw, 不再自动下发 601
   });
   $("ctl-ephload-check").addEventListener("change", function(){
     if (this.checked) startEphLoad(); else stopEphLoad();
+  });
+  $("ctl-ephload-system").addEventListener("change", function(){
+    if ($("ctl-ephload-check").checked) startEphLoad(); // 切换系统后按新选择重新加注
   });
   $("ctl-net-query").addEventListener("click", function(){
     send("632",{sNetSet:"NETSET"});
   });
   $("ctl-lock-open").addEventListener("click", function(){
-    if (send("702",{Config:"[file_cfg_sw = 1]"})) setTimeout(queryConfigSwitch, 600);
+    if (send("702",{Config:"[file_cfg_sw = 1]"})) scheduleConfigQuery();
   });
   $("ctl-open-config-tool").addEventListener("click", function(){
-    document.querySelector('[data-tab="common"]').click();
+    var panel=$("ctl-config-tool"), open=panel.hidden;
+    panel.hidden=!open; this.setAttribute("aria-expanded",open?"true":"false");
+    this.textContent=open?"收起配置参数工具":"打开配置参数工具";
+    if(open) queryConfigParams(true);
   });
   document.querySelectorAll("[data-lure]").forEach(function(btn){
     btn.addEventListener("click", function(){
@@ -1456,15 +1462,13 @@
   $("ctl-expel-mode-btn").addEventListener("click", function(){
     document.querySelector('[data-tab="expel"]').click();
   });
-  var GEAR_LABEL={speed:["一档 · 5 m/s","二档 · 10 m/s","三档 · 20 m/s"],power:["一档 · 40 dB","二档 · 30 dB","三档 · 20 dB","四档 · 10 dB","五档 · 0 dB"]};
+  var GEAR_NAME=["一档","二档","三档","四档","五档"];
   document.querySelectorAll("[data-gear]").forEach(function(btn){
     btn.addEventListener("click", function(){
-      var parts=btn.dataset.gear.split(","), kind=parts[0], val=Number(parts[1]);
-      document.querySelectorAll('[data-gear^="'+kind+',"]').forEach(function(b){b.classList.toggle("is-active",b===btn);});
-      if(kind==="speed"){ $("ctl-speed-gear").value=val; $("ctl-p-speed").textContent=GEAR_LABEL.speed[val-1];
-        send("625",{iSwitchSpeedGear:val}); }
-      else { $("ctl-power-gear").value=val; $("ctl-p-power").textContent=GEAR_LABEL.power[val-1];
-        send("625",{iSwitchPowerGear:val}); }
+      var parts=btn.dataset.gear.split(","), kind=parts[0], val=Number(parts[1]), ok;
+      if(kind==="speed"){ $("ctl-speed-gear").value=val; ok=send("625",{iSwitchSpeedGear:val}); }
+      else { $("ctl-power-gear").value=val; ok=send("625",{iSwitchPowerGear:val}); }
+      if (ok) setTimeout(queryPortableState, 600); // 选中态以设备 786 回报为准, 不乐观切换
     });
   });
   function renderCompass(){
@@ -1481,67 +1485,292 @@
   renderCompass();
 
 
-  /* ---------- 真实状态回填: 配置文件使能 737->787 ---------- */
-  function queryConfigSwitch() {
-    if (state.ready) send("737", { iConfigSwitchParmRequest: 1 });
+  /* ---------- 配置文件参数: 737 查询 -> 787 真实回填 ---------- */
+  function cfgBool(v) { return v === true || v === "true" || Number(v) === 1; }
+  function cfgNum(v) { var n = Number(v); return Number.isFinite(n) ? n : null; }
+  function cfgFmt(v) {
+    var n = cfgNum(v); if (n === null) return "—";
+    return String(Math.round(n * 1000) / 1000);
+  }
+  function queryPortableState() {
+    if (state.ready) send("736", { iDevRunRequest: 1, iDevEmitRequest: 1, iDevRcvRequest: 1,
+      iDevWarnRequest: 1, iDevModeRequest: 1, iDevPowerGearRequest: 1, iDevSpeedGearRequest: 1 });
+  }
+  function queryConfigParams(manual) {
+    if (!state.ready) { if (manual) log("err", "未连接，未查询配置"); return; }
+    send("737", { iLureParmRequest: 1 }); // 速度/功率/圆周档位参数
+    setTimeout(function () { if (state.ready) send("737", { iConfigSwitchParmRequest: 1 }); }, 250);
+    setTimeout(queryPortableState, 500); // 档位选中态以 786 回报为准
+    if (manual) log("sys", "已查询配置文件参数（737）");
+  }
+  function scheduleConfigQuery() {
+    if (state.configQueryTimer) clearTimeout(state.configQueryTimer);
+    state.configQueryTimer = setTimeout(function () {
+      state.configQueryTimer = null; queryConfigParams();
+    }, 700);
   }
   function applyFileCfg(v) {
-    var on = v === true || v === "true" || Number(v) === 1;
+    var on = cfgBool(v);
     state.fileCfg = on;
     $("ctl-filecfg-check").checked = on;
     $("ctl-filecfg-state").textContent = on ? "开" : "关";
     var sel = $("ctl-file-cfg"); if (sel) sel.value = on ? "1" : "0";
+    var bar = $("ctl-lockbar"); if (bar) bar.hidden = on; // 已开启不再显示锁定提示
     log("sys", "配置文件使能真实状态：" + (on ? "开" : "关") + "（787）");
   }
+  function applyAutoLocal(v) {
+    var on = cfgBool(v);
+    state.autoLocal = on;
+    $("ctl-syncloc-check").checked = on;
+    $("ctl-syncloc-state").textContent = on ? "开" : "关";
+    var sel = $("ctl-auto-local"); if (sel) sel.value = on ? "1" : "0";
+    log("sys", "同步定位使能真实状态：" + (on ? "开" : "关") + "（787 auto_local_sw）");
+  }
+  function gearValueText(kind, gear) {
+    var key = kind === "speed" ? "sharp_speed[" + gear + "]" : "power_atten[" + gear + "]";
+    var v = state.config787[key];
+    return v === undefined ? "" : " · " + cfgFmt(v) + (kind === "speed" ? " m/s" : " dB");
+  }
+  function applyGearSelection(speed, power) {
+    [["speed", Number(speed), 3, "ctl-speed-gear", "ctl-p-speed"],
+     ["power", Number(power), 5, "ctl-power-gear", "ctl-p-power"]].forEach(function (g) {
+      if (!Number.isInteger(g[1]) || g[1] < 1 || g[1] > g[2]) return;
+      $(g[3]).value = String(g[1]);
+      document.querySelectorAll('[data-gear^="' + g[0] + ',"]').forEach(function (b) {
+        b.classList.toggle("is-active", Number(b.dataset.gear.split(",")[1]) === g[1]);
+      });
+      $(g[4]).textContent = GEAR_NAME[g[1] - 1] + gearValueText(g[0], g[1]);
+    });
+  }
+  function refillRangeInputs() {
+    var gear = Math.min(5, Math.max(1, Math.round(numOf("ctl-range-gear") || 1)));
+    [["ctl-range-delay", "chn_delay"], ["ctl-range-atten", "power_atten"],
+     ["ctl-range-dist", "out_dist"]].forEach(function (f) {
+      var v = state.config787[f[1] + "[" + gear + "]"];
+      if (v !== undefined) $(f[0]).value = cfgFmt(v);
+    });
+  }
+  $("ctl-range-gear").addEventListener("change", refillRangeInputs);
+  function applyConfig787(j) {
+    Object.keys(j).forEach(function (k) { state.config787[k] = j[k]; });
+    if ("file_cfg_sw" in j) applyFileCfg(j.file_cfg_sw);
+    if ("auto_local_sw" in j) applyAutoLocal(j.auto_local_sw);
+    for (var n = 1; n <= 3; n++) {
+      var sv = j["sharp_speed[" + n + "]"];
+      if (sv !== undefined) $("ctl-sharp-" + n).value = cfgFmt(sv);
+    }
+    document.querySelectorAll("[data-gear-label]").forEach(function (el) {
+      var parts = el.dataset.gearLabel.split(","), kind = parts[0], gear = Number(parts[1]);
+      var key = kind === "speed" ? "sharp_speed[" + gear + "]" : "power_atten[" + gear + "]";
+      if (state.config787[key] !== undefined)
+        el.textContent = cfgFmt(state.config787[key]) + (kind === "speed" ? "m/s" : "dB");
+    });
+    refillRangeInputs();
+    [["ctl-cfg-radius", "radius"], ["ctl-cfg-shift-dist", "shift_dist"],
+     ["ctl-cfg-shift-dir", "shift_dir"], ["ctl-cfg-dir", "dir"],
+     ["ctl-cfg-user-alt", "user_alt"]].forEach(function (f) {
+      if (j[f[1]] !== undefined) $(f[0]).value = cfgFmt(j[f[1]]);
+    });
+    // 档位值更新后刷新当前选中档位显示 (选中档位本身来自 786)
+    applyGearSelection($("ctl-speed-gear").value, $("ctl-power-gear").value);
+    document.querySelectorAll("[data-cfg-cur]").forEach(function (el) {
+      var v = state.config787[el.dataset.cfgCur];
+      if (v !== undefined) el.textContent = cfgFmt(v);
+    });
+    if ("file_cfg_sw" in j) {
+      $("cfgtool-file").value = cfgBool(j.file_cfg_sw) ? "True" : "False";
+      $("cfgtool-file-cur").textContent = cfgBool(j.file_cfg_sw) ? "True" : "False";
+    }
+    if ("auto_local_sw" in j) {
+      $("cfgtool-auto").value = cfgBool(j.auto_local_sw) ? "True" : "False";
+      $("cfgtool-auto-cur").textContent = cfgBool(j.auto_local_sw) ? "True" : "False";
+    }
+    var pts = [];
+    Object.keys(j).forEach(function (k) {
+      var m = /^point\[(\d+)\]$/.exec(k);
+      if (m) pts[Number(m[1])] = String(j[k]);
+    });
+    if (pts.length || "NoFlyPointNum" in j) {
+      state.noFlyPoints = pts.filter(Boolean).map(function (v) {
+        var a = v.split(",").map(function (x) { return x.trim(); });
+        return a.length >= 3 ? [a[1], a[0], a[2]].join(", ") : v; // 787 为纬度,经度,高度 -> 显示经度,纬度,高度
+      });
+      $("cfgtool-nofly-count").textContent = state.noFlyPoints.length + " 个禁飞区";
+      if (state.pendingNoFlyImport) { state.pendingNoFlyImport = false; importNoFly(); }
+    }
+    if (state.pendingCfgImport) { state.pendingCfgImport = false; importConfigParams(); }
+    setCfgToolStatus("配置参数查询成功");
+    log("sys", "配置文件参数已回填（787）");
+  }
+  /* ---------- 配置参数工具面板 ---------- */
+  function setCfgToolStatus(text) { var el = $("cfgtool-status"); if (el) el.textContent = text; }
+  function cfgToolTab(name) {
+    document.querySelectorAll("[data-cfgtool-tab]").forEach(function (b) {
+      b.classList.toggle("is-active", b.dataset.cfgtoolTab === name);
+    });
+    document.querySelectorAll("[data-cfgtool-page]").forEach(function (pg) {
+      pg.hidden = pg.dataset.cfgtoolPage !== name;
+    });
+  }
+  document.querySelectorAll("[data-cfgtool-tab]").forEach(function (b) {
+    b.addEventListener("click", function () { cfgToolTab(b.dataset.cfgtoolTab); });
+  });
+  $("cfgtool-back").addEventListener("click", function () {
+    $("ctl-config-tool").hidden = true;
+    var btn = $("ctl-open-config-tool");
+    btn.setAttribute("aria-expanded", "false"); btn.textContent = "打开配置参数工具";
+  });
+  $("cfgtool-query").addEventListener("click", function () { queryConfigParams(true); });
+  $("cfgtool-switch-query").addEventListener("click", function () { queryConfigParams(true); });
+  function importConfigParams() {
+    var cfg = state.config787, n = 0;
+    var fill = function (id, key) { if (cfg[key] !== undefined) { $(id).value = cfgFmt(cfg[key]); n++; } };
+    for (var g = 1; g <= 5; g++) {
+      fill("cfgtool-delay-" + g, "chn_delay[" + g + "]");
+      fill("cfgtool-atten-" + g, "power_atten[" + g + "]");
+      fill("cfgtool-dist-" + g, "out_dist[" + g + "]");
+    }
+    for (var k = 1; k <= 3; k++) fill("cfgtool-speed-" + k, "sharp_speed[" + k + "]");
+    fill("cfgtool-radius", "radius"); fill("cfgtool-shift-dist", "shift_dist");
+    fill("cfgtool-shift-dir", "shift_dir"); fill("cfgtool-dir", "dir");
+    fill("cfgtool-user-alt", "user_alt");
+    if (cfg.file_cfg_sw !== undefined) $("cfgtool-file").value = cfgBool(cfg.file_cfg_sw) ? "True" : "False";
+    if (cfg.auto_local_sw !== undefined) $("cfgtool-auto").value = cfgBool(cfg.auto_local_sw) ? "True" : "False";
+    setCfgToolStatus(n ? "参数已导入输入框" : "无当前值，请先查询");
+    log("sys", "导入参数：" + n + " 项已填入输入框");
+  }
+  $("cfgtool-import").addEventListener("click", function () {
+    cfgToolTab("params");
+    if (Object.keys(state.config787).length) importConfigParams();
+    else { state.pendingCfgImport = true; queryConfigParams(true); }
+  });
+  function queryNoFly(manual) {
+    if (!state.ready) { if (manual) log("err", "未连接，未查询禁飞区"); return; }
+    send("737", { iNoFlyParmRequest: 1 });
+    setCfgToolStatus("禁飞区查询中");
+  }
+  $("cfgtool-query-nofly").addEventListener("click", function () { cfgToolTab("nofly"); queryNoFly(true); });
+  function importNoFly() {
+    $("cfgtool-nofly-list").value = state.noFlyPoints.join("\n");
+    $("cfgtool-nofly-count").textContent = state.noFlyPoints.length + " 个禁飞区";
+    setCfgToolStatus("禁飞区已导入");
+    log("sys", "导入禁飞区：" + state.noFlyPoints.length + " 个坐标已填入");
+  }
+  $("cfgtool-import-nofly").addEventListener("click", function () {
+    cfgToolTab("nofly");
+    if (state.noFlyPoints.length) importNoFly();
+    else { state.pendingNoFlyImport = true; queryNoFly(true); }
+  });
+  $("cfgtool-reset").addEventListener("click", function () {
+    document.querySelectorAll("#ctl-config-tool input").forEach(function (el) { el.value = ""; });
+    $("cfgtool-nofly-list").value = "";
+    setCfgToolStatus("输入已重置");
+  });
+  function writeCfgSection(section, pairs, label) {
+    if (!state.ready) { log("err", "未连接，未写入" + label); return; }
+    var sent = send702(section, pairs);
+    if (!sent) { setCfgToolStatus(label + "无可写参数"); return; }
+    if (send("702", { save: 1 })) sent++;
+    setCfgToolStatus(label + "已写入，查询确认中");
+    log("sys", label + "写入：已下发 " + sent + " 帧 702，写后查询 737 回填");
+    scheduleConfigQuery();
+  }
+  $("cfgtool-write-range").addEventListener("click", function () {
+    var pairs = [];
+    for (var g = 1; g <= 5; g++) {
+      pairs.push(["chn_delay[" + g + "]", numOf("cfgtool-delay-" + g)]);
+      pairs.push(["power_atten[" + g + "]", numOf("cfgtool-atten-" + g)]);
+      pairs.push(["out_dist[" + g + "]", numOf("cfgtool-dist-" + g)]);
+    }
+    writeCfgSection("Range Gear Setting", pairs, "功率范围档位");
+  });
+  $("cfgtool-write-speed").addEventListener("click", function () {
+    writeCfgSection("Speed Gear Setting", [1, 2, 3].map(function (n) {
+      return ["sharp_speed[" + n + "]", numOf("cfgtool-speed-" + n)];
+    }), "速度档位");
+  });
+  $("cfgtool-write-circle").addEventListener("click", function () {
+    writeCfgSection("Circle Gear Setting", [
+      ["radius", numOf("cfgtool-radius")], ["shift_dist", numOf("cfgtool-shift-dist")],
+      ["shift_dir", numOf("cfgtool-shift-dir")], ["dir", numOf("cfgtool-dir")],
+      ["user_alt", numOf("cfgtool-user-alt")],
+    ], "坠机模式参数");
+  });
+  $("cfgtool-switch-write").addEventListener("click", function () {
+    writeCfgSection("Config", [
+      ["file_cfg_sw", $("cfgtool-file").value === "True" ? 1 : 0],
+      ["auto_local_sw", $("cfgtool-auto").value === "True" ? 1 : 0],
+    ], "配置开关");
+  });
+  function noFlyLines() {
+    return $("cfgtool-nofly-list").value.split(/\r?\n/).map(function (x) { return x.trim(); })
+      .filter(Boolean).map(function (line) {
+        var a = line.split(/[,，\s]+/).map(Number);
+        return a.length >= 3 && a.every(Number.isFinite) ? a : null;
+      });
+  }
+  function writeNoFly(sign) {
+    if (!state.ready) { log("err", "未连接，未写入禁飞区"); return; }
+    var lines = noFlyLines();
+    if (!lines.length || lines.some(function (x) { return !x; })) {
+      log("err", "未写入禁飞区：每行须为经度, 纬度, 高度"); return;
+    }
+    var sent = 0;
+    lines.forEach(function (a) {
+      if (send("702", { "No Fly Spot List": "[" + a[0] + ", " + a[1] + ", " + a[2] + "]" + sign })) sent++;
+    });
+    if (sent && send("702", { save: 1 })) sent++;
+    setCfgToolStatus("禁飞区已" + (sign === "+" ? "写入" : "删除") + "，查询确认中");
+    log("sys", "禁飞区" + (sign === "+" ? "写入" : "删除") + "：已下发 " + sent + " 帧 702");
+    setTimeout(function () { queryNoFly(); }, 700);
+  }
+  $("cfgtool-nofly-add").addEventListener("click", function () { writeNoFly("+"); });
+  $("cfgtool-nofly-del").addEventListener("click", function () { writeNoFly("-"); });
 
-  /* ---------- 同步定位使能: 跟随设备定位并自动下发 601 ---------- */
-  function syncLocOnce(force) {
-    var d = state.hb;
-    var lon = hbNum(d, "dbFixLon"), lat = hbNum(d, "dbFixLat"), alt = hbNum(d, "dbFixAlt");
-    if (lon === null || lat === null || alt === null) return;
-    $("ctl-lon").value = lon; $("ctl-lat").value = lat; $("ctl-alt").value = alt;
-    var last = state.lastSync601, now = Date.now();
-    var changed = !last || Math.abs(lon - last.dbLon) > 1e-7 ||
-      Math.abs(lat - last.dbLat) > 1e-7 || Math.abs(alt - last.dbAlt) > 0.1;
-    if (!force && !changed && now - state.lastSync601At < 5000) return; // 节流
-    var payload = { dbLon: lon, dbLat: lat, dbAlt: alt };
-    if (send("601", payload)) { state.lastSync601 = payload; state.lastSync601At = now; }
-  }
-  function startSyncLoc() {
-    stopSyncLoc();
-    if (!state.ready) { log("err", "未连接，同步定位未启动"); $("ctl-syncloc-check").checked = false; return; }
-    syncLocOnce(true);
-    state.syncLocTimer = setInterval(function () { syncLocOnce(false); }, 1000);
-    log("sys", "同步定位使能开：跟随设备定位自动下发 601");
-  }
-  function stopSyncLoc() {
-    if (state.syncLocTimer) { clearInterval(state.syncLocTimer); state.syncLocTimer = null; }
-  }
-
-  /* ---------- 星历加注使能: /api/v1/b4_bds 逐帧下发, 15 分钟刷新 ---------- */
-  function loadEphOnce(token) {
-    return fetch("/api/v1/b4_bds").then(function (r) {
-      if (!r.ok) throw new Error("HTTP " + r.status);
+  /* ---------- 星历加注: 四系统同时 / 单系统, 15 分钟刷新 ---------- */
+  var EPH_SYSTEMS = {
+    GPS: ["GPS", "/api/v1/b4_gps"], BDS: ["北斗", "/api/v1/b4_bds"],
+    GLO: ["GLONASS", "/api/v1/b4_glo"], GAL: ["Galileo", "/api/v1/b4_gal"],
+  };
+  function fetchEphFrames(sys) {
+    return fetch(EPH_SYSTEMS[sys][1]).then(function (r) {
+      if (!r.ok) throw new Error(EPH_SYSTEMS[sys][0] + " HTTP " + r.status);
       return r.text();
     }).then(function (text) {
       var frames = text.split(/\r?\n/).map(function (x) { return x.trim(); })
         .filter(function (x) { return /^FF\d{4}\d{3}/.test(x); });
-      if (!frames.length) throw new Error("无加注帧");
-      log("sys", "星历加注：取到北斗 " + frames.length + " 帧，开始下发");
+      if (!frames.length) throw new Error(EPH_SYSTEMS[sys][0] + " 无加注帧");
+      return { sys: sys, frames: frames };
+    });
+  }
+  function loadEphOnce(token, sel) {
+    var systems = sel === "ALL" ? ["GPS", "BDS", "GLO", "GAL"] : [sel];
+    var label = sel === "ALL" ? "全部四系统" : EPH_SYSTEMS[sel][0];
+    return Promise.allSettled(systems.map(fetchEphFrames)).then(function (results) {
+      var frames = [], errors = [];
+      results.forEach(function (r, i) {
+        if (r.status === "fulfilled") {
+          frames = frames.concat(r.value.frames);
+          log("sys", "星历加注：取到" + EPH_SYSTEMS[systems[i]][0] + " " + r.value.frames.length + " 帧");
+        } else errors.push(r.reason.message);
+      });
+      if (errors.length) log("err", "星历加注取帧失败：" + errors.join("；"));
+      if (!frames.length) throw new Error(errors.join("；") || "无加注帧");
+      log("sys", "星历加注（" + label + "）：共 " + frames.length + " 帧，开始下发");
       var i = 0;
       return new Promise(function (resolve) {
         (function step() {
           if (token !== state.ephToken || !$("ctl-ephload-check").checked) { resolve(false); return; }
           if (i >= frames.length) {
-            $("ctl-ephload-state").textContent = frames.length + " 帧";
-            log("sys", "星历加注完成：" + frames.length + " 帧");
+            $("ctl-ephload-state").textContent = label + " " + frames.length + " 帧";
+            log("sys", "星历加注完成（" + label + "）：" + frames.length + " 帧");
             resolve(true); return;
           }
           if (!sendRawFrame(frames[i])) { log("err", "星历加注中断：未连接"); resolve(false); return; }
           i++;
-          if (i % 10 === 0) {
-            $("ctl-ephload-state").textContent = i + "/" + frames.length;
-            log("sys", "星历加注进度 " + i + "/" + frames.length);
+          if (i % 10 === 0 || i === frames.length) {
+            $("ctl-ephload-state").textContent = label + " " + i + "/" + frames.length;
+            if (i % 50 === 0) log("sys", "星历加注进度 " + i + "/" + frames.length);
           }
           setTimeout(step, 30);
         })();
@@ -1556,7 +1785,7 @@
     }
     var token = ++state.ephToken;
     var run = function () {
-      loadEphOnce(token).catch(function (e) {
+      loadEphOnce(token, $("ctl-ephload-system").value).catch(function (e) {
         log("err", "星历加注失败：" + e.message);
         $("ctl-ephload-state").textContent = "失败";
       });
@@ -1571,14 +1800,25 @@
   }
 
   function stopLoops() {
-    stopSyncLoc(); stopEphLoad(true);
+    stopEphLoad(true);
+    if (state.configQueryTimer) { clearTimeout(state.configQueryTimer); state.configQueryTimer = null; }
     if (typeof stopVert === "function") stopVert();
-    ["ctl-syncloc-check", "ctl-ephload-check"].forEach(function (id) {
+    ["ctl-syncloc-check", "ctl-ephload-check", "ctl-filecfg-check"].forEach(function (id) {
       var el = $(id); if (el) el.checked = false;
     });
     var es = $("ctl-ephload-state"); if (es) es.textContent = "—";
-    state.fileCfg = null;
-    var fs = $("ctl-filecfg-state"); if (fs) fs.textContent = "—";
+    state.fileCfg = null; state.autoLocal = null; state.config787 = {};
+    ["ctl-filecfg-state", "ctl-syncloc-state", "ctl-p-speed", "ctl-p-power"].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = "—";
+    });
+    var bar = $("ctl-lockbar"); if (bar) bar.hidden = false;
+    document.querySelectorAll("[data-gear]").forEach(function (b) { b.classList.remove("is-active"); });
+    document.querySelectorAll("[data-gear-label]").forEach(function (el) { el.textContent = "—"; });
+    state.noFlyPoints = []; state.pendingCfgImport = false; state.pendingNoFlyImport = false;
+    document.querySelectorAll("[data-cfg-cur]").forEach(function (el) { el.textContent = "—"; });
+    ["cfgtool-file-cur", "cfgtool-auto-cur", "cfgtool-nofly-count", "cfgtool-status"].forEach(function (id) {
+      var el = $(id); if (el) el.textContent = "—";
+    });
   }
 
   /* ---------- 初始化 ---------- */
