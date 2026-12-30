@@ -137,6 +137,15 @@ for (const kw of ["ws://127.0.0.1:", '"619"', "15000", "window.confirm",
 ok(existsSync(pub("/static/control.css")), "control.css 存在");
 ok(readFileSync(pub("/static/control.css"), "utf8").includes("@media (max-width:1180px)"),
   "control.css 窄屏单列断点");
+for (const kw of ["ctl-time-input", "ctl-vert-auto", "ctl-cur-705", "ctl-filecfg-state", "ctl-ephload-state"])
+  ok(ctlHtml.includes(kw), `设备控制页含 ${kw}`);
+for (const kw of ["/api/v1/b4_bds", "iConfigSwitchParmRequest", "fHeadMoveAngle", "iCircleMoveDir", "send701", "syncLocOnce"])
+  ok(ctlJs.includes(kw), `control.js 含 ${kw}`);
+const opticsCss = readFileSync(pub("/static/optics.css"), "utf8");
+ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::-webkit-scrollbar"),
+  "侧边栏无滚动条");
+ok(opticsCss.includes("min-height: 36px") && opticsCss.includes("margin-top: 18px"),
+  "侧边栏间距压缩");
 
 // 后台 B4 开关隐藏: /control 与 /b4 一并 404, 侧边栏入口整组剥离; 恢复后回来
 env.DB.db.prepare("INSERT OR REPLACE INTO state VALUES('b4_page_visible', '0')").run();
