@@ -322,9 +322,9 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
      cfValidJs.includes("function dateHtml(bj)") &&
      cfValidJs.includes('<span class="y">${bj.slice(0, 5)}</span>') &&
      cfValidJs.includes('title="${esc(epochBj)}"') &&
-     cfValidJs.includes("import('./valid.js?v=20261231d')") &&
-     validHtml.includes("/static/valid.css?v=20261231d") &&
-     validHtml.includes("/static/cf-valid.js?v=20261231d") &&
+     cfValidJs.includes("import('./valid.js?v=20261231e')") &&
+     validHtml.includes("/static/valid.css?v=20261231e") &&
+     validHtml.includes("/static/cf-valid.js?v=20261231e") &&
      validHtml.includes('id="valid-count"') && validHtml.includes("下载 JSON"),
     "拆栏不看同组日期跨午夜也拆六系统全拆含QZSSNavIC左右各半版本号bump");
   const widths = [...validCss.matchAll(/\.split\[data-cols="2"\] th:nth-child\((\d)\) \{ width: ([\d.]+)(%?); \}/g)]
@@ -337,6 +337,19 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
      widths.find(([i]) => i === 8)[1] <= 20.5 &&
      validCss.includes('.split[data-cols="2"] tbody td:nth-child(7) { display: none; width: 0; padding: 0; }'),
     "两栏列宽按可见7列重排合计100数据源归零PRN表头不截断历元接收无空白列");
+  ok(cfValidJs.includes("const COLLAPSED_KEY = 'valid-collapsed-systems';") &&
+     cfValidJs.includes("collapsedSystems().has(sys)") &&
+     cfValidJs.includes("is-collapsed") &&
+     cfValidJs.includes('class="results-toggle"') &&
+     cfValidJs.includes('aria-expanded="${collapsed ? \'false\' : \'true\'}"') &&
+     cfValidJs.includes('class="results-arrow"') &&
+     cfValidJs.indexOf('class="results-toggle"') < cfValidJs.indexOf("查看 JSON") &&
+     validJs.includes("section.classList.toggle('is-collapsed')") &&
+     validJs.includes("localStorage.setItem(COLLAPSED_KEY") &&
+     validJs.includes("if (!collapsed) schedule();") &&
+     validCss.includes(".results.is-collapsed .split { display: none; }") &&
+     validCss.includes(".results.is-collapsed .results-arrow { transform: rotate(-45deg); }"),
+    "每个系统标题可折叠箭头指示默认展开状态存localStorage链接在按钮外展开恢复两栏");
 }
 
 console.log(`\n${n} assertions passed`);
