@@ -96,6 +96,31 @@ async function readDoc(env, key) {
   }
 }
 
+// QZSS/NavIC params 中其它系统专有字段恒为 null, 输出时删除以精简
+// JSON; 仅当值为 null 才删, 有值保留 (防源数据变化)。KV 快照与
+// D1 历史原数据不动, 只在 Worker 输出层过滤。
+const PRUNE_NULL_PARAMS = {
+  QZSS: ["ttm", "fit_interval", "l2_codes", "l2_pflag", "aode", "aodc",
+    "data_source", "bgd_e5a", "bgd_e5b", "bgd_b1i", "bgd_b2i",
+    "iodnav", "shs", "dvs"],
+  NAVIC: ["fit_interval", "l2_codes", "l2_pflag", "iodc", "aode", "aodc",
+    "data_source", "bgd_e5a", "bgd_e5b", "bgd_b1i", "bgd_b2i",
+    "iodnav", "shs", "dvs"],
+};
+
+function pruneNullParams(item) {
+  const fields = PRUNE_NULL_PARAMS[item?.sys];
+  if (!fields || !item.params) return item;
+  let params = null;
+  for (const k of fields) {
+    if (item.params[k] === null) {
+      if (!params) params = { ...item.params };
+      delete params[k];
+    }
+  }
+  return params ? { ...item, params } : item;
+}
+
 // 快照生成后时间继续走：按当前时刻重算 age_seconds 并剔除刚过期的星，
 // 避免 Actions 延迟时把已过期星历当有效数据返回。
 function refreshValidDoc(doc, nowUnix) {
@@ -108,7 +133,7 @@ function refreshValidDoc(doc, nowUnix) {
       const age = nowUnix - item.epoch_utc;
       const threshold = thresholds[item.sys] ?? fallback;
       if (age > threshold) continue;
-      out.push({ ...item, age_seconds: age, stale: false });
+      out.push(pruneNullParams({ ...item, age_seconds: age, stale: false }));
     }
     return out;
   };
@@ -229,7 +254,8 @@ async function ensureHistoryTable(env) {
 
 function stripValidFields(item) {
   const { age_seconds, stale, ...rest } = item;
-  return rest;
+  // D1 历史条目不经 refreshValidDoc, 在此同样过滤无用 null 字段
+  return pruneNullParams(rest);
 }
 
 // 详情取数口径与 ephemerisRows 一致: 指定 eph_type 只取该类型;
