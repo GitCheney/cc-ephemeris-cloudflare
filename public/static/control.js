@@ -1776,11 +1776,17 @@
         if (i === 0) ctx.moveTo(xy[0], xy[1]); else ctx.lineTo(xy[0], xy[1]);
       });
       ctx.stroke(); ctx.lineWidth = 1;
+      /* 轨迹按点标记: 每点画明显圆点 */
+      mapState.track.forEach(function (pt) {
+        var xy = xyOf(pt[0], pt[1]);
+        ctx.fillStyle = "#cf222e"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(xy[0], xy[1], 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      });
+      ctx.lineWidth = 1;
     }
     var points = [
       ["设备定位", hbNum(state.hb, "dbFixLon"), hbNum(state.hb, "dbFixLat"), "#1a7f37"],
       ["模拟位置", hbNum(state.hb, "dbSimuLon"), hbNum(state.hb, "dbSimuLat"), "#cf222e"],
-      ["输入位置", numOf("ctl-lon"), numOf("ctl-lat"), "#1677ff"],
     ];
     ctx.font = "bold 12px sans-serif";
     points.forEach(function (pt) {
