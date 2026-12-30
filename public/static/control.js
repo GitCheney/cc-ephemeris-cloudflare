@@ -46,6 +46,8 @@
     boundRecv: 9020, loginFrame: "", resendTimer: null, loginAt: 0,
     hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
     checked: {}, checked628: {}, attenIn: {}, delayIn: {},
+    syncLocTimer: null, lastSync601: null, lastSync601At: 0,
+    ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null,
   };
 
   /* ---------- 日志 ---------- */
@@ -104,6 +106,11 @@
     state.ws.send(JSON.stringify({ type: "send", frame: frame }));
     log("tx", frame);
     if (isEmitOn(code, payload) && typeof applyAutoDelayOnEmit === "function") applyAutoDelayOnEmit();
+    return true;
+  }
+  function sendRawFrame(frame) {
+    if (!state.ready || !state.ws || state.ws.readyState !== WebSocket.OPEN) return false;
+    state.ws.send(JSON.stringify({ type: "send", frame: frame }));
     return true;
   }
   function numOf(id) {
@@ -181,7 +188,7 @@
     state.loginFrame = "";
   }
   function disconnect(sendLogout) {
-    stopResend(); stopGuard();
+    stopResend(); stopGuard(); stopLoops();
     var ws = state.ws;
     if (ws && ws.readyState === WebSocket.OPEN) {
       if (sendLogout && state.ready) {
@@ -244,6 +251,7 @@
         }, 15000);
         $("ctl-login-state").textContent = "已登录 " + state.localIp + ":" + state.boundRecv;
         saveCfg(); renderStatus(); setConnUi();
+        setTimeout(queryConfigSwitch, 800); // 737 查 file_cfg_sw 真实状态
       } else if (msg.type.indexOf("search") === 0) {
         handleSearchMsg(msg);
       } else if (msg.type === "packet") {
@@ -259,7 +267,7 @@
       if (state.ws !== ws) return;
       var wasReady = state.ready;
       state.ws = null; state.ready = false; state.connecting = false;
-      stopResend(); stopGuard();
+      stopResend(); stopGuard(); stopLoops();
       state.hb = null; state.synced = false;
       if (!opened) log("err", "桥接连接失败");
       else if (wasReady) log("err", "桥接断开");
@@ -566,6 +574,15 @@
     setText("ctl-cur-cir-dir", hbNum(d,"iCirRotDir")===null?"—":hbNum(d,"iCirRotDir")===1?"逆时针":"顺时针");
     var dm = $("ctl-decep-mode");
     if (dm && hbNum(d,"iDecepMode")!==null && document.activeElement !== dm) dm.value = String(hbNum(d,"iDecepMode"));
+    /* 705 真实回填: 600 iEmitMode Bit7=自适应检测关闭发射(巡检), iTime 为检测时间 */
+    var guardSel = $("ctl-emit-guard"), guardTime = $("ctl-emit-time");
+    if (emit === null) setText("ctl-cur-705", "—");
+    else {
+      var patrol = (emit >>> 7) & 1, it = hbNum(d, "iTime");
+      setText("ctl-cur-705", (patrol ? "巡检" : "常规") + (it === null ? "" : " · iTime " + it + " s"));
+      if (guardSel && document.activeElement !== guardSel) guardSel.value = patrol ? "1" : "0";
+      if (guardTime && it !== null && document.activeElement !== guardTime) guardTime.value = it;
+    }
     renderEmitButtons(on, avail);
   }
   function renderKv(box, pairs) {
@@ -725,7 +742,7 @@
   var HB_KEYS = ["iSysSta", "sTime", "sDevNum", "iDevType", "sARMVer", "sFPGAVer",
     "sHWVer", "iFreqSwitchSta", "iSysRunTime", "iProtocol", "fEnvTemp",
     "sTsSyncSta", "dbFixLon", "dbFixLat", "dbFixAlt", "iOcxoSta", "fTimeAccur", "iEmitMode",
-    "iDecepMode", "iPASwitch", "dbSimuLon", "dbSimuLat", "dbSimuAlt",
+    "iDecepMode", "iTime", "iPASwitch", "dbSimuLon", "dbSimuLat", "dbSimuAlt",
     "iAutoTimingSw", "iAutoTranSw", "iAntSup", "iGnssRecv", "iGnssScreenSw",
     "sWorkStaL1", "sWorkStaB1I", "sWorkStaG1", "sWorkStaE1",
     "iSatNumL1", "iSatNumB1I", "iSatNumG1", "iSatNumE1",
@@ -786,6 +803,11 @@
         ["功率/速度档位", hbRaw(j, "iDevPowerGearRequest") + " / " + hbRaw(j, "iDevSpeedGearRequest")],
       ]);
     } else if (parsed.code === "787") {
+      if ("file_cfg_sw" in j) applyFileCfg(j.file_cfg_sw);
+      if ("auto_local_sw" in j) {
+        var al = $("ctl-auto-local");
+        if (al) al.value = (j.auto_local_sw === true || j.auto_local_sw === "true" || Number(j.auto_local_sw) === 1) ? "1" : "0";
+      }
       var pairs = Object.keys(j).filter(function (k) { return k !== "sDevNum" && k !== "iState"; })
         .slice(0, 24).map(function (k) { return [k, hbRaw(j, k)]; });
       renderKv($("ctl-787-info"), pairs.length ? pairs : [["787 反馈", "无参数字段"]]);
@@ -847,7 +869,7 @@
   });
   $("ctl-sync-switches").addEventListener("click", function () { syncFromHb(); log("sys", "600 已同步"); });
   $("ctl-702-filecfg-on").addEventListener("click", function () {
-    send("702", { Config: "[file_cfg_sw = 1]" });
+    if (send("702", { Config: "[file_cfg_sw = 1]" })) setTimeout(queryConfigSwitch, 600);
   });
   function send625Emit(on) {
     send("625", { iSwitchEmit: on ? 1 : 0 },
@@ -1018,10 +1040,27 @@
     send("708", { iProtocolType: Number($("ctl-protocol-type").value) },
       "确认设置协议类型（708）？切换后心跳/命令格式随之变化，可能需重新连接。");
   });
+  function send613(date) {
+    return send("613", { iYear: date.getUTCFullYear(), iMonth: date.getUTCMonth() + 1, iDay: date.getUTCDate(),
+      iHour: date.getUTCHours(), iMin: date.getUTCMinutes(), iSec: date.getUTCSeconds() });
+  }
+  function fmtLocalInput(date) {
+    var q = function (n) { return String(n).padStart(2, "0"); };
+    return date.getFullYear() + "-" + q(date.getMonth() + 1) + "-" + q(date.getDate()) +
+      "T" + q(date.getHours()) + ":" + q(date.getMinutes()) + ":" + q(date.getSeconds());
+  }
+  $("ctl-time-input").value = fmtLocalInput(new Date());
+  /* 授时: 自动下发当前准确时间 (613 UTC) */
   $("ctl-time-apply").addEventListener("click", function () {
-    var d = new Date();
-    send("613", { iYear: d.getUTCFullYear(), iMonth: d.getUTCMonth() + 1, iDay: d.getUTCDate(),
-      iHour: d.getUTCHours(), iMin: d.getUTCMinutes(), iSec: d.getUTCSeconds() });
+    $("ctl-time-input").value = fmtLocalInput(new Date());
+    if (send613(new Date())) log("sys", "授时已下发当前时间");
+  });
+  /* 时间设置: 手动输入时间下发 (输入为本地时间, 转 UTC 613) */
+  $("ctl-time-set").addEventListener("click", function () {
+    var v = $("ctl-time-input").value;
+    var date = v ? new Date(v) : null;
+    if (!date || isNaN(date)) { log("err", "未发送 613：请先填写手动时间"); return; }
+    if (send613(date)) log("sys", "时间设置已下发 " + v.replace("T", " "));
   });
   $("ctl-reboot").addEventListener("click", function () {
     send("605", { sReboot: "REBOOT" }, "确认重启设备（605）？重启期间心跳与发射将中断。");
@@ -1049,20 +1088,54 @@
     var p = needNums([["ctl-acc-speed", "fAccSpeedVal"], ["ctl-acc-head", "fAccSpeedHead"]]);
     if (p) send("609", p);
   });
-  $("ctl-701-apply").addEventListener("click", function () {
+  function send701() {
     var p = needNums([["ctl-vert-speed", "fVertSpeed"]]);
-    if (p) { p.iVertDir = Number($("ctl-vert-dir").value); send("701", p); }
+    if (!p) return false;
+    p.iVertDir = Number($("ctl-vert-dir").value);
+    if (!send("701", p)) return false;
+    /* 600 无垂直速度字段, 当前值显示最近一次实际下发值 */
+    $("ctl-cur-vert").textContent = p.fVertSpeed.toFixed(3) + " m/s";
+    $("ctl-cur-vert-dir").textContent = p.iVertDir === 1 ? "向下" : "向上";
+    return true;
+  }
+  $("ctl-701-apply").addEventListener("click", send701);
+  /* 垂直速度循环发送 701 (1 s), 取消复选停止 */
+  $("ctl-vert-auto").addEventListener("change", function () {
+    stopVert();
+    if (!this.checked) { log("sys", "垂直速度循环已停止"); return; }
+    if (!send701()) { this.checked = false; return; }
+    state.vertTimer = setInterval(function () {
+      if (!state.ready || !send701()) { stopVert(); $("ctl-vert-auto").checked = false; }
+    }, 1000);
+    log("sys", "垂直速度循环发送 701（1 s）");
   });
-  $("ctl-704-apply").addEventListener("click", function () {
-    var payload = { iSwitchSportMode: Number($("ctl-sport-mode").value) };
-    var circleDir = $("ctl-sport-circle-dir").value;
-    if (circleDir !== "") payload.iCircleMoveDir = Number(circleDir); // 与直线角度互斥
-    else {
-      var angle = numOf("ctl-sport-angle");
-      if (angle === null || angle < 0 || angle > 360) { log("err", "未发送 704：直线运动角度须为 0~360°"); return; }
-      payload.fHeadMoveAngle = angle;
+  function stopVert() {
+    if (state.vertTimer) { clearInterval(state.vertTimer); state.vertTimer = null; }
+  }
+  /* 新运动模式: 704 同时带角度/方向 (fHeadMoveAngle 与 iCircleMoveDir 互斥) */
+  function send704(on) {
+    var payload = { iSwitchSportMode: on ? 1 : 0 };
+    if (on) {
+      var circleDir = $("ctl-sport-circle-dir").value;
+      if (circleDir !== "") payload.iCircleMoveDir = Number(circleDir);
+      else {
+        var angle = numOf("ctl-sport-angle");
+        if (angle === null || angle < 0 || angle > 360) { log("err", "未发送 704：直线运动角度须为 0~360°"); return false; }
+        payload.fHeadMoveAngle = angle;
+      }
     }
-    send("704", payload);
+    if (!send("704", payload)) return false;
+    if (on) {
+      $("ctl-cur-sport-angle").textContent = payload.fHeadMoveAngle !== undefined ?
+        payload.fHeadMoveAngle.toFixed(3) + "°" : "—";
+      $("ctl-cur-sport-dir").textContent = payload.iCircleMoveDir !== undefined ?
+        (payload.iCircleMoveDir === 1 ? "逆时针" : "顺时针") : "直线角度";
+    }
+    return true;
+  }
+  $("ctl-704-apply").addEventListener("click", function () {
+    var on = Number($("ctl-sport-mode").value) === 1;
+    if (send704(on)) { $("ctl-sport-check").checked = on; $("ctl-newsport-check").checked = on; }
   });
   $("ctl-709-apply").addEventListener("click", function () {
     send("709", { iDecepMode: Number($("ctl-decep-mode").value) });
@@ -1072,7 +1145,7 @@
     if (mode === 1 && (t === null || t < 6 || t > 600)) { log("err", "未发送 705：自适应检测时间须为 6~600 s"); return; }
     var payload = { iEmitMode: mode };
     if (mode === 1 && t !== null) payload.iTime = Math.round(t);
-    if (send("705", payload)) restartGuard();
+    if (send("705", payload)) { restartGuard(); log("sys", "705 已下发，当前模式以 600 Bit7 回填为准"); }
   });
   $("ctl-706-apply").addEventListener("click", function () { send("706", { iUserHeartBeat: 1 }); });
   $("ctl-706-auto").addEventListener("change", restartGuard);
@@ -1109,10 +1182,10 @@
     send("625", p);
   });
   $("ctl-702-config").addEventListener("click", function () {
-    send702("Config", [
+    if (send702("Config", [
       ["file_cfg_sw", $("ctl-file-cfg").value],
       ["auto_local_sw", $("ctl-auto-local").value],
-    ]);
+    ])) setTimeout(queryConfigSwitch, 600);
   });
   $("ctl-702-speed").addEventListener("click", function () {
     send702("Speed Gear Setting", [
@@ -1323,32 +1396,32 @@
   });
   $("ctl-sport-check").addEventListener("change", function(){
     $("ctl-sport-mode").value=this.checked?"1":"0";
-    if(!send("704",{iSwitchSportMode:this.checked?1:0})) this.checked=!this.checked;
+    $("ctl-newsport-check").checked=this.checked;
+    if(!send704(this.checked)) { this.checked=!this.checked; $("ctl-newsport-check").checked=this.checked; }
   });
   $("ctl-newsport-check").addEventListener("change", function(){
     $("ctl-sport-mode").value=this.checked?"1":"0";
     $("ctl-sport-check").checked=this.checked;
-    if(!send("704",{iSwitchSportMode:this.checked?1:0})) this.checked=!this.checked;
+    if(!send704(this.checked)) { this.checked=!this.checked; $("ctl-sport-check").checked=this.checked; }
   });
-  $("ctl-time-set").addEventListener("click", function(){ $("ctl-time-apply").click(); });
   $("ctl-filecfg-check").addEventListener("change", function(){
-    if(!send("702",{Config:"[file_cfg_sw = "+(this.checked?1:0)+"]"})) this.checked=!this.checked;
+    if(!send("702",{Config:"[file_cfg_sw = "+(this.checked?1:0)+"]"})) { this.checked=!this.checked; return; }
+    setTimeout(queryConfigSwitch, 600); // 发送后复查真实状态
   });
   $("ctl-pos-input").addEventListener("change", function(){
     if(!this.checked) renderStatus();
   });
   $("ctl-syncloc-check").addEventListener("change", function(){
-    if(this.checked) fillPos("dbFix");
+    if (this.checked) startSyncLoc(); else stopSyncLoc();
   });
   $("ctl-ephload-check").addEventListener("change", function(){
-    log("sys","星历加注使能"+(this.checked?"开":"关")+"（未发送）");
+    if (this.checked) startEphLoad(); else stopEphLoad();
   });
   $("ctl-net-query").addEventListener("click", function(){
     send("632",{sNetSet:"NETSET"});
   });
   $("ctl-lock-open").addEventListener("click", function(){
-    $("ctl-filecfg-check").checked=true;
-    send("702",{Config:"[file_cfg_sw = 1]"});
+    if (send("702",{Config:"[file_cfg_sw = 1]"})) setTimeout(queryConfigSwitch, 600);
   });
   $("ctl-open-config-tool").addEventListener("click", function(){
     document.querySelector('[data-tab="common"]').click();
@@ -1387,6 +1460,107 @@
   $("ctl-portable-heading").addEventListener("input",renderCompass);
   $("ctl-heading-ctrl").addEventListener("input",renderCompass);
   renderCompass();
+
+
+  /* ---------- 真实状态回填: 配置文件使能 737->787 ---------- */
+  function queryConfigSwitch() {
+    if (state.ready) send("737", { iConfigSwitchParmRequest: 1 });
+  }
+  function applyFileCfg(v) {
+    var on = v === true || v === "true" || Number(v) === 1;
+    state.fileCfg = on;
+    $("ctl-filecfg-check").checked = on;
+    $("ctl-filecfg-state").textContent = on ? "开" : "关";
+    var sel = $("ctl-file-cfg"); if (sel) sel.value = on ? "1" : "0";
+    log("sys", "配置文件使能真实状态：" + (on ? "开" : "关") + "（787）");
+  }
+
+  /* ---------- 同步定位使能: 跟随设备定位并自动下发 601 ---------- */
+  function syncLocOnce(force) {
+    var d = state.hb;
+    var lon = hbNum(d, "dbFixLon"), lat = hbNum(d, "dbFixLat"), alt = hbNum(d, "dbFixAlt");
+    if (lon === null || lat === null || alt === null) return;
+    $("ctl-lon").value = lon; $("ctl-lat").value = lat; $("ctl-alt").value = alt;
+    var last = state.lastSync601, now = Date.now();
+    var changed = !last || Math.abs(lon - last.dbLon) > 1e-7 ||
+      Math.abs(lat - last.dbLat) > 1e-7 || Math.abs(alt - last.dbAlt) > 0.1;
+    if (!force && !changed && now - state.lastSync601At < 5000) return; // 节流
+    var payload = { dbLon: lon, dbLat: lat, dbAlt: alt };
+    if (send("601", payload)) { state.lastSync601 = payload; state.lastSync601At = now; }
+  }
+  function startSyncLoc() {
+    stopSyncLoc();
+    if (!state.ready) { log("err", "未连接，同步定位未启动"); $("ctl-syncloc-check").checked = false; return; }
+    syncLocOnce(true);
+    state.syncLocTimer = setInterval(function () { syncLocOnce(false); }, 1000);
+    log("sys", "同步定位使能开：跟随设备定位自动下发 601");
+  }
+  function stopSyncLoc() {
+    if (state.syncLocTimer) { clearInterval(state.syncLocTimer); state.syncLocTimer = null; }
+  }
+
+  /* ---------- 星历加注使能: /api/v1/b4_bds 逐帧下发, 15 分钟刷新 ---------- */
+  function loadEphOnce(token) {
+    return fetch("/api/v1/b4_bds").then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.text();
+    }).then(function (text) {
+      var frames = text.split(/\r?\n/).map(function (x) { return x.trim(); })
+        .filter(function (x) { return /^FF\d{4}\d{3}/.test(x); });
+      if (!frames.length) throw new Error("无加注帧");
+      log("sys", "星历加注：取到北斗 " + frames.length + " 帧，开始下发");
+      var i = 0;
+      return new Promise(function (resolve) {
+        (function step() {
+          if (token !== state.ephToken || !$("ctl-ephload-check").checked) { resolve(false); return; }
+          if (i >= frames.length) {
+            $("ctl-ephload-state").textContent = frames.length + " 帧";
+            log("sys", "星历加注完成：" + frames.length + " 帧");
+            resolve(true); return;
+          }
+          if (!sendRawFrame(frames[i])) { log("err", "星历加注中断：未连接"); resolve(false); return; }
+          i++;
+          if (i % 10 === 0) {
+            $("ctl-ephload-state").textContent = i + "/" + frames.length;
+            log("sys", "星历加注进度 " + i + "/" + frames.length);
+          }
+          setTimeout(step, 30);
+        })();
+      });
+    });
+  }
+  function startEphLoad() {
+    stopEphLoad(true);
+    if (!state.ready) {
+      log("err", "未连接，星历加注未启动");
+      $("ctl-ephload-check").checked = false; return;
+    }
+    var token = ++state.ephToken;
+    var run = function () {
+      loadEphOnce(token).catch(function (e) {
+        log("err", "星历加注失败：" + e.message);
+        $("ctl-ephload-state").textContent = "失败";
+      });
+    };
+    run();
+    state.ephTimer = setInterval(run, 15 * 60 * 1000);
+  }
+  function stopEphLoad(keepCheck) {
+    state.ephToken++;
+    if (state.ephTimer) { clearInterval(state.ephTimer); state.ephTimer = null; }
+    if (!keepCheck) { $("ctl-ephload-state").textContent = "—"; log("sys", "星历加注已停止"); }
+  }
+
+  function stopLoops() {
+    stopSyncLoc(); stopEphLoad(true);
+    if (typeof stopVert === "function") stopVert();
+    ["ctl-syncloc-check", "ctl-ephload-check", "ctl-vert-auto"].forEach(function (id) {
+      var el = $(id); if (el) el.checked = false;
+    });
+    var es = $("ctl-ephload-state"); if (es) es.textContent = "—";
+    state.fileCfg = null;
+    var fs = $("ctl-filecfg-state"); if (fs) fs.textContent = "—";
+  }
 
   /* ---------- 初始化 ---------- */
   renderStatus();
