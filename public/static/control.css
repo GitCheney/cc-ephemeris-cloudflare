@@ -265,4 +265,18 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .ctl-config-kv input{width:76px}
 @media (max-width:760px){.ctl-config-grid{grid-template-columns:minmax(0,1fr)}.ctl-config-table{font-size:11.5px}.ctl-config-table th,.ctl-config-table td{padding:2px}}
 
-.ctl-dev-info{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctl-dev-info{display:inline-flex;align-items:center;gap:10px;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctl-dev-item{display:inline-flex;align-items:center;gap:4px;color:var(--ink)}
+.ctl-dev-dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.ctl-dev-item.is-ok{color:var(--ink)}
+.ctl-dev-item.is-ok .ctl-dev-dot{background:#1a9e4b}
+.ctl-dev-item.is-auth{color:#1a9e4b;font-weight:600}
+.ctl-dev-item.is-unauth{color:#e5484d;font-weight:600}
+.ctl-dev-item.is-none{color:var(--muted)}
+.ctl-dev-item.is-none .ctl-dev-dot{background:#9aa7b4}
+
+/* 便携状态区 3 列 */
+.ctl-port-status{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:5px 12px}
+.ctl-port-status b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1100px){.ctl-port-status{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr)}}
+@media (max-width:640px){.ctl-port-status{grid-template-columns:auto minmax(0,1fr)}}

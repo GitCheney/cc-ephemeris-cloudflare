@@ -47,7 +47,7 @@
     hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
     checked: {}, attenIn: {}, delayIn: {},
     ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null, activeTab: "common", q736Timer: null,
-    q739Timer: null, q739Delay: null,
+    q739Timer: null, q739Delay: null, p786At: 0,
     autoLocal: null, devInfo: {}, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
   };
 
@@ -222,11 +222,24 @@
   }
   function renderDevInfo() {
     var d = state.devInfo || {};
-    var auth = function (v) { return v === 1 ? "已授权" : v === 0 ? "未授权" : "—"; };
-    var authText = (d.authA === undefined && d.authF === undefined) ? "—"
-      : "ARM " + auth(d.authA) + " / FPGA " + auth(d.authF);
-    $("ctl-dev-info").textContent = "SN " + (d.sn || "—") + " · ARM " + (d.arm || "—") +
-      " · FPGA " + (d.fpga || "—") + " · 授权 " + authText;
+    var esc = function (v) {
+      return String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    };
+    var item = function (label, value, cls) {
+      return '<span class="ctl-dev-item ' + cls + '"><span class="ctl-dev-dot"></span>' +
+        label + " " + esc(value) + "</span>";
+    };
+    var plain = function (label, value) {
+      return item(label, value || "—", value ? "is-ok" : "is-none");
+    };
+    var auth = function (label, v) {
+      return item(label, v === 1 ? "已授权" : v === 0 ? "未授权" : "—",
+        v === 1 ? "is-auth" : v === 0 ? "is-unauth" : "is-none");
+    };
+    $("ctl-dev-info").innerHTML = plain("SN", d.sn) + plain("ARM", d.arm) +
+      plain("FPGA", d.fpga) +
+      '<span class="ctl-dev-item">授权</span>' + auth("ARM", d.authA) + auth("FPGA", d.authF);
   }
   /* ---------- 本地 IP / 配置持久化 (与 B4 页共用同一配置) ---------- */
   var CFG_KEY = "b4-udp-config-v1";
@@ -625,7 +638,7 @@
       ["圆周运动", "半径 " + fmtNum(hbNum(d, "fCirRadius")) + " m · 周期 " + fmtNum(hbNum(d, "fCirCycle")) + " s"],
     ] : []);
     renderSwitchStates();
-    var setText = function (id, v) { var e = $(id); if (e) e.textContent = v; };
+    var setText = function (id, v) { var e = $(id); if (e && e.textContent !== String(v)) e.textContent = v; };
     setText("ctl-dev-lat", hbNum(d,"dbFixLat")===null?"—":fmtNum(hbNum(d,"dbFixLat"))+"°");
     setText("ctl-dev-lon", hbNum(d,"dbFixLon")===null?"—":fmtNum(hbNum(d,"dbFixLon"))+"°");
     setText("ctl-dev-alt", hbNum(d,"dbFixAlt")===null?"—":fmtNum(hbNum(d,"dbFixAlt"))+" m");
@@ -660,10 +673,16 @@
     if (!emitLabels.length) state.emitSince = 0;
     var emitSec = state.emitSince ? Math.floor((Date.now()-state.emitSince)/1000) : 0;
     setText("ctl-emit-sec", emitSec+"秒"); setText("ctl-emit-sec2", emitSec+"秒");
-    setText("ctl-p-emit", emitLabels.length ? emitLabels.join("+")+"发射" : "信号关闭");
-    setText("ctl-p-recv", !d?"—":prnTotal>0?"锁定且星历充足":"星历不足");
-    setText("ctl-p-warn", !d||tsBit(d,7)===null?"—":tsBit(d,7)?"未检测到天线":"设备正常");
-    setText("ctl-p-run", sysSta===null?"—":(SYS_STA[sysSta]||sysSta));
+    /* 便携状态区以 786 (736 查询) 为准: 600 与 786 枚举文案不同
+     * (如运行状态 设备准备就绪 vs 初始化完成), 两路每秒交替写同一
+     * 元素会闪烁跳变; 仅 786 超过 2.5 s 未更新 (停查/切页/关使能)
+     * 时才用 600 兜底回填。 */
+    if (Date.now() - state.p786At > 2500) {
+      setText("ctl-p-emit", emitLabels.length ? emitLabels.join("+")+"发射" : "信号关闭");
+      setText("ctl-p-recv", !d?"—":prnTotal>0?"锁定且星历充足":"星历不足");
+      setText("ctl-p-warn", !d||tsBit(d,7)===null?"—":tsBit(d,7)?"未检测到天线":"设备正常");
+      setText("ctl-p-run", sysSta===null?"—":(SYS_STA[sysSta]||sysSta));
+    }
     document.querySelectorAll("[data-quick-sw]").forEach(function (cb) {
       var f = cb.dataset.quickSw.split(",")[1];
       if (document.activeElement !== cb) cb.checked = hbNum(d, f) === 1;
@@ -884,12 +903,13 @@
       var rcv = { 0: "无法接收卫星信号", 1: "跟踪且星历不足", 2: "跟踪或星历不足", 3: "锁定且星历充足" };
       var warn = { 0: "设备正常", 1: "未检测到天线", 2: "设备异常（RF/FPGA/接收机）" };
       var mode = { 0: "未知模式", 1: "压制干扰", 2: "驱离模式", 6: "圆周运动", 7: "迫降" };
-      var st786 = function(id,v){var e=$(id); if(e)e.textContent=v;};
-      st786("ctl-p-run", run[j.iDevRunRequest] || hbRaw(j, "iDevRunRequest"));
-      st786("ctl-p-emit", emit[j.iDevEmitRequest] || hbRaw(j, "iDevEmitRequest"));
-      st786("ctl-p-recv", rcv[j.iDevRcvRequest] || hbRaw(j, "iDevRcvRequest"));
-      st786("ctl-p-warn", warn[j.iDevWarnRequest] || hbRaw(j, "iDevWarnRequest"));
-      st786("ctl-p-mode", mode[j.iDevModeRequest] || hbRaw(j, "iDevModeRequest"));
+      state.p786At = Date.now(); // 便携状态区此后以 786 为准, 600 不再覆盖
+      var st786 = function(id,v){var e=$(id); if(e && e.textContent!==String(v))e.textContent=v;};
+      if ("iDevRunRequest" in j) st786("ctl-p-run", run[j.iDevRunRequest] || hbRaw(j, "iDevRunRequest"));
+      if ("iDevEmitRequest" in j) st786("ctl-p-emit", emit[j.iDevEmitRequest] || hbRaw(j, "iDevEmitRequest"));
+      if ("iDevRcvRequest" in j) st786("ctl-p-recv", rcv[j.iDevRcvRequest] || hbRaw(j, "iDevRcvRequest"));
+      if ("iDevWarnRequest" in j) st786("ctl-p-warn", warn[j.iDevWarnRequest] || hbRaw(j, "iDevWarnRequest"));
+      if ("iDevModeRequest" in j) st786("ctl-p-mode", mode[j.iDevModeRequest] || hbRaw(j, "iDevModeRequest"));
       applyGearSelection(j.iDevSpeedGearRequest, j.iDevPowerGearRequest);
     } else if (parsed.code === "787") {
       applyConfig787(j);
@@ -1508,8 +1528,8 @@
       document.querySelectorAll("[data-lure]").forEach(function(b){b.classList.toggle("is-active",b===btn);});
       $("ctl-lure-ctrl").value=btn.dataset.lure;
       $("ctl-expel").classList.remove("is-active");
-      $("ctl-p-mode").textContent=btn.textContent;
-      send("625",{iSwitchLureCtrl:Number(btn.dataset.lure)});
+      // 工作模式不乐观回填按钮文案 (与 786 枚举文案不同会跳变), 以 786 为准
+      if (send("625",{iSwitchLureCtrl:Number(btn.dataset.lure)})) setTimeout(queryPortableState, 600);
     });
   });
   var GEAR_NAME=["一档","二档","三档","四档","五档"];
@@ -1651,7 +1671,8 @@
       document.querySelectorAll('[data-gear^="' + g[0] + ',"]').forEach(function (b) {
         b.classList.toggle("is-active", Number(b.dataset.gear.split(",")[1]) === g[1]);
       });
-      $(g[4]).textContent = GEAR_NAME[g[1] - 1] + gearValueText(g[0], g[1]);
+      var gearText = GEAR_NAME[g[1] - 1] + gearValueText(g[0], g[1]);
+      if ($(g[4]).textContent !== gearText) $(g[4]).textContent = gearText;
     });
   }
   function refillRangeInputs() {
@@ -1916,7 +1937,7 @@
       var el = $(id); if (el) el.checked = false;
     });
     var es = $("ctl-ephload-state"); if (es) es.textContent = "—";
-    state.fileCfg = null; state.autoLocal = null; state.config787 = {};
+    state.fileCfg = null; state.autoLocal = null; state.config787 = {}; state.p786At = 0;
     ["ctl-filecfg-state", "ctl-syncloc-state", "ctl-p-speed", "ctl-p-power"].forEach(function (id) {
       var el = $(id); if (el) el.textContent = "—";
     });
