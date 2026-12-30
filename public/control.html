@@ -20,7 +20,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css?v=20261227">
 <link rel="stylesheet" href="/static/optics.css?v=20261230a">
-<link rel="stylesheet" href="/static/control.css?v=20261230a">
+<link rel="stylesheet" href="/static/control.css?v=20261230b">
 </head>
 <body class="control-page">
   <aside class="sidebar">
@@ -53,143 +53,152 @@
       </div>
     </header>
     <main class="content control-main">
-      <header class="page-intro">
-        <div>
-          <p class="kicker">B4 / DEVICE CONTROL</p>
-          <h1>设备控制</h1>
-          <p class="subcopy">经本地桥接（ws://127.0.0.1:8765）连接 B4 设备：619 登录、600 心跳状态、602/625 发射与参数控制。未连接时控制控件禁用。</p>
-        </div>
+      <!-- 设备连接: 顶部一行 -->
+      <div class="ctl-conn-row">
         <span class="status" id="ctl-conn-badge" data-state="unknown"><span class="status-dot"></span><span id="ctl-conn-text">未连接</span></span>
-      </header>
+        <label>设备IP <input id="ctl-host" inputmode="decimal" placeholder="192.168.10.118" autocomplete="off"></label>
+        <label>端口 <input id="ctl-port" type="number" value="9099" min="1" max="65535"></label>
+        <label>接收 <input id="ctl-recv-port" type="number" value="9098" min="1" max="65535"></label>
+        <label>桥接 <input id="ctl-bridge-port" type="number" value="8765" min="1" max="65535"></label>
+        <select id="ctl-local-ip" title="本地 IP（桥接枚举）"><option value="">本地IP自动</option></select>
+        <button class="btn ctl-btn-blue" type="button" id="ctl-connect">连接</button>
+        <button class="btn-ghost" type="button" id="ctl-disconnect" disabled>断开</button>
+        <button class="btn-ghost" type="button" data-need-conn data-send="636" disabled>查询心跳636</button>
+        <button class="btn-ghost" type="button" data-need-conn id="ctl-query-736" disabled>查询参数736</button>
+        <span class="ctl-note" id="ctl-login-state">未登录，先运行本地桥接再连接</span>
+      </div>
 
-      <!-- 顶部状态条：全部来自 600 心跳 -->
-      <section class="glass panel ctl-statusbar" aria-label="设备状态">
+      <!-- 系统状态条 -->
+      <section class="ctl-panel" aria-label="系统状态">
+        <div class="ctl-sec-title">系统状态</div>
         <div class="ctl-status-grid" id="ctl-status-grid"></div>
-        <div class="ctl-freq-list-wrap">
-          <span class="ctl-freq-list-title">设备频点（iDevType 可用 / iFreqSwitchSta 开关）</span>
-          <div class="ctl-freq-list" id="ctl-freq-list"><span class="ctl-note">未连接，暂无 600 心跳数据</span></div>
-        </div>
-        <p class="ctl-note" id="ctl-hb-note">状态来自桥接转发的 600 心跳；连接后 619 登录每 15 秒重发保活。</p>
+        <div class="ctl-freq-line"><span>设备类型</span><div class="ctl-freq-list" id="ctl-freq-list"><span class="ctl-note">未连接，暂无 600 心跳数据</span></div></div>
+        <p class="ctl-note ctl-hb" id="ctl-hb-note">状态来自桥接转发的 600 心跳；连接后 619 登录每 15 秒重发保活。</p>
       </section>
 
       <div class="ctl-layout">
-        <!-- 左栏 -->
         <div class="ctl-col">
-          <section class="glass panel" aria-label="连接与设备管理">
-            <div class="panel-head"><h2>连接与设备管理</h2><span class="ctl-tag">619 / 620</span></div>
-            <div class="ctl-form">
-              <label class="field"><span>设备 IP</span><input id="ctl-host" inputmode="decimal" placeholder="192.168.10.118" autocomplete="off"></label>
-              <label class="field"><span>设备端口</span><input id="ctl-port" type="number" value="9099" min="1" max="65535"></label>
-              <label class="field"><span>接收端口（619 iPort）</span><input id="ctl-recv-port" type="number" value="9098" min="1" max="65535"></label>
-              <label class="field"><span>桥接端口</span><input id="ctl-bridge-port" type="number" value="8765" min="1" max="65535"></label>
-              <label class="field ctl-wide"><span>本地 IP（桥接枚举）</span><select id="ctl-local-ip"><option value="">自动（桥接默认）</option></select></label>
+          <section class="ctl-panel" aria-label="发射控制">
+            <div class="ctl-sec-title">602/625诱骗信号发射</div>
+            <div class="ctl-row">
+              <label>发射模式 <select id="ctl-work-mode">
+                <option value="1" selected>导航诱骗</option><option value="2">发射干扰</option><option value="3">单载波</option>
+              </select></label>
+              <button class="ctl-btn-red" type="button" data-need-conn data-preset="all" disabled>全频点</button>
+              <button class="ctl-btn-red" type="button" data-need-conn data-preset="g12" disabled>1.2G</button>
+              <button class="ctl-btn-red" type="button" data-need-conn data-preset="g15" disabled>1.5G</button>
+              <button class="ctl-btn-red" type="button" data-need-conn data-preset="four" disabled>四频点</button>
+              <button class="ctl-btn-red" type="button" id="ctl-preset-any">任意频点</button>
+              <span class="ctl-sec" id="ctl-emit-sec">0秒</span>
             </div>
-            <div class="ctl-actions">
-              <button class="btn" type="button" id="ctl-connect">连接本地桥接</button>
-              <button class="btn-ghost" type="button" id="ctl-disconnect" disabled>断开（620 注销）</button>
-              <button class="btn-ghost" type="button" data-need-conn data-send="636" disabled>查询心跳 636</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-query-736" disabled>查询诱骗参数 736</button>
+            <div class="ctl-row" id="ctl-tone-row">
+              <label id="ctl-tone-g1-wrap" hidden>G1通道 <input id="ctl-tone-g1" type="number" value="0" min="-7" max="6"></label>
+              <label id="ctl-tone-g2-wrap" hidden>G2通道 <input id="ctl-tone-g2" type="number" value="0" min="-7" max="6"></label>
             </div>
-            <p class="ctl-note" id="ctl-login-state">未登录。需先运行本地桥接程序，再填设备 IP 连接；桥接换端口时改「桥接端口」为实际端口（18765/18766）。</p>
-            <div class="ctl-kv" id="ctl-device-info"></div>
-            <h3 class="ctl-subhead">设备管理</h3>
-            <div class="ctl-form">
-              <label class="field"><span>新 IP（700 sIP）</span><input id="ctl-net-ip" placeholder="192.168.10.230" autocomplete="off"></label>
-              <label class="field"><span>掩码（sMASK）</span><input id="ctl-net-mask" placeholder="255.255.255.0" autocomplete="off"></label>
-              <label class="field"><span>网关（sGATE）</span><input id="ctl-net-gate" placeholder="192.168.10.1" autocomplete="off"></label>
-              <label class="field"><span>心跳周期 s（615 iCycle 1~30）</span><input id="ctl-cycle" type="number" value="1" min="1" max="30"></label>
-              <label class="field"><span>协议类型（708 iProtocolType）</span>
-                <select id="ctl-protocol-type">
-                  <option value="4" selected>4 · B4 协议</option><option value="0">0 · B2 多频点</option>
-                  <option value="1">1 · B2 4 频点</option><option value="2">2 · B1 多频点</option><option value="3">3 · B1 4 频点</option>
+            <details id="ctl-any-freq"><summary>任意频点开关（602 单频点 / 625 位图）</summary>
+              <div class="ctl-freq-switches" id="ctl-freq-switches"></div>
+              <div class="ctl-row">
+                <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-602-apply" disabled>按单频点发射602</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-602-all-on" disabled>全频点开602</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-602-all-off" disabled>全频点关602</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-sync-switches" disabled>同步自600</button>
+              </div>
+              <div class="ctl-row">
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-702-filecfg-on" disabled>702打开file_cfg_sw</button>
+                <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-625-on" disabled>625发射开</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-625-off" disabled>625发射关</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-625-bitmap" disabled>625位图发射</button>
+              </div>
+            </details>
+          </section>
+
+          <section class="ctl-panel" aria-label="信号衰减">
+            <div class="ctl-sec-title">603/702 信号衰减</div>
+            <div class="ctl-row">
+              <label>频点 <select id="ctl-atten-freq"><option value="ALL">ALL</option></select></label>
+              <button class="ctl-step" type="button" data-step="ctl-atten-val,-1">−</button>
+              <input class="ctl-slider" id="ctl-atten-slider" type="range" min="0" max="89" step="0.5" value="70">
+              <button class="ctl-step" type="button" data-step="ctl-atten-val,1">+</button>
+              <label><input id="ctl-atten-val" type="number" step="any" value="70.00"> dB</label>
+              <span class="ctl-mean" id="ctl-atten-mean">均值 — dB</span>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-603-apply" disabled>设置</button>
+            </div>
+          </section>
+
+          <section class="ctl-panel" aria-label="信号时延">
+            <div class="ctl-sec-title">604 信号时延</div>
+            <div class="ctl-row">
+              <label>频点 <select id="ctl-delay-freq"><option value="ALL">ALL</option></select></label>
+              <label class="ctl-check"><input type="checkbox" id="ctl-delay-auto"> 自动补偿时延</label>
+              <label><input id="ctl-delay-val" type="number" step="any" value="0.000"> ns</label>
+              <span class="ctl-mean" id="ctl-delay-mean">均值 — ns</span>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-604-apply" disabled>设置</button>
+            </div>
+            <details><summary>各频点衰减/时延明细与702范围档位</summary>
+              <div class="table-wrap"><table class="ctl-freq-table">
+                <thead><tr><th>频点</th><th>衰减 dB</th><th>时延 ns</th><th>600/789 当前值</th></tr></thead>
+                <tbody id="ctl-atten-delay-body"></tbody>
+              </table></div>
+              <div class="ctl-row"><button class="btn-ghost" type="button" data-need-conn id="ctl-739-query" disabled>查询频点信息739</button></div>
+              <div class="ctl-row">
+                <label>档位 <input id="ctl-range-gear" type="number" value="1" min="1" max="5"></label>
+                <label>chn_delay <input id="ctl-range-delay" type="number" step="any"></label>
+                <label>power_atten <input id="ctl-range-atten" type="number" step="any"></label>
+                <label>out_dist <input id="ctl-range-dist" type="number" step="any"></label>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-702-range" disabled>范围档位702</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-702-save" disabled>保存702</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-737-lure" disabled>查询配置737</button>
+              </div>
+            </details>
+          </section>
+
+          <section class="ctl-panel" aria-label="位置与设备管理参数">
+            <div class="ctl-sec-title">位置与设备管理参数</div>
+            <table class="ctl-pos-table">
+              <thead><tr><th>参数</th><th>模拟位置(显示模式)</th><th>设备定位位置</th></tr></thead>
+              <tbody>
+                <tr><td>纬度</td><td><input id="ctl-lat" type="number" step="any" placeholder="30.574907">°</td><td class="ctl-dev-val" id="ctl-dev-lat">—</td></tr>
+                <tr><td>经度</td><td><input id="ctl-lon" type="number" step="any" placeholder="104.058476">°</td><td class="ctl-dev-val" id="ctl-dev-lon">—</td></tr>
+                <tr><td>高度</td><td><input id="ctl-alt" type="number" step="any" placeholder="479.0"> m</td><td class="ctl-dev-val" id="ctl-dev-alt">—</td></tr>
+              </tbody>
+            </table>
+            <div class="ctl-row">
+              <label class="ctl-check">位置操作 <input type="checkbox" id="ctl-pos-input"> 输入</label>
+              <button class="btn ctl-btn-blue ctl-grow" type="button" id="ctl-pos-from-fix">同步</button>
+              <button class="btn ctl-btn-blue ctl-grow" type="button" data-need-conn id="ctl-601-apply" disabled>设置</button>
+              <button class="btn-ghost" type="button" id="ctl-pos-from-simu">填入诱骗位置</button>
+            </div>
+            <div class="ctl-info-grid">
+              <span>授时时间</span><b id="ctl-info-time">—</b><span>环境温度</span><b class="ctl-green" id="ctl-info-temp">—</b>
+              <span>时间精度</span><b class="ctl-green" id="ctl-info-precision">—</b><span>晶振状态</span><b class="ctl-green" id="ctl-info-ocxo">—</b>
+              <span>系统运行</span><b class="ctl-blue" id="ctl-info-runtime">—</b><span>时间同步</span><b class="ctl-green" id="ctl-info-sync">—</b>
+            </div>
+            <div class="ctl-row">
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-time-apply" disabled>授时</button>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-time-set" disabled>时间设置</button>
+              <label class="ctl-check"><input type="checkbox" id="ctl-filecfg-check"> 配置文件使能</label>
+              <label class="ctl-check"><input type="checkbox" id="ctl-syncloc-check"> 同步定位使能</label>
+              <label class="ctl-check"><input type="checkbox" id="ctl-ephload-check"> 星历加注使能</label>
+            </div>
+            <details><summary>设备管理（700网络/615心跳/708协议/605重启/常用开关）</summary>
+              <div class="ctl-kv" id="ctl-device-info"></div>
+              <div class="ctl-kv" id="ctl-pos-info"></div>
+              <div class="ctl-row">
+                <label>心跳周期s <input id="ctl-cycle" type="number" value="1" min="1" max="30"></label>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-cycle-apply" disabled>设置615</button>
+                <label>协议 <select id="ctl-protocol-type">
+                  <option value="4" selected>B4协议</option><option value="0">B2多频点</option><option value="1">B2 4频点</option><option value="2">B1多频点</option><option value="3">B1 4频点</option>
                 </select></label>
-            </div>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-net-apply" disabled>设置网络参数 700</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-cycle-apply" disabled>设置心跳周期 615</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-protocol-apply" disabled>设置协议类型 708</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-time-apply" disabled>以本机 UTC 授时 613</button>
-              <button class="btn-ghost ctl-danger" type="button" data-need-conn id="ctl-reboot" disabled>设备重启 605</button>
-            </div>
-            <div class="ctl-switches" id="ctl-device-switches"></div>
-          </section>
-
-          <section class="glass panel" aria-label="发射控制">
-            <div class="panel-head"><h2>发射控制</h2><span class="ctl-tag">602 / 625</span></div>
-            <div class="ctl-form">
-              <label class="field"><span>工作模式（602 iWorkMode）</span>
-                <select id="ctl-work-mode">
-                  <option value="1" selected>1 · 发射诱骗信号</option>
-                  <option value="2">2 · 发射干扰</option>
-                  <option value="3">3 · 发射单载波</option>
-                </select></label>
-              <label class="field" id="ctl-tone-g1-wrap" hidden><span>GLO-G1 单载波通道（iToneG1Chan -7~6）</span><input id="ctl-tone-g1" type="number" value="0" min="-7" max="6"></label>
-              <label class="field" id="ctl-tone-g2-wrap" hidden><span>GLO-G2 单载波通道（iToneG2Chan -7~6）</span><input id="ctl-tone-g2" type="number" value="0" min="-7" max="6"></label>
-            </div>
-            <p class="ctl-note">单频点开关（仅设备支持频点可勾选；全频点 iSwitch 与单频点互斥，二选一发送）：</p>
-            <div class="ctl-freq-switches" id="ctl-freq-switches"><span class="ctl-note">未连接：连接后按 600 的 iDevType 列出支持频点</span></div>
-            <div class="ctl-actions">
-              <button class="btn" type="button" data-need-conn id="ctl-602-apply" disabled>按单频点开关发射 602</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-602-all-on" disabled>全频点开 602</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-602-all-off" disabled>全频点关 602</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-sync-switches" disabled>开关同步自 600</button>
-            </div>
-            <h3 class="ctl-subhead">便携发射（625）</h3>
-            <p class="ctl-note">625 默认关闭：须先 702 设 file_cfg_sw=1 打开（配置走 lure_file.txt），且须先选功能再开发射。</p>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-702-filecfg-on" disabled>702 打开 file_cfg_sw</button>
-              <button class="btn" type="button" data-need-conn id="ctl-625-on" disabled>625 开启发射 iSwitchEmit=1</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-625-off" disabled>625 关闭发射</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-625-bitmap" disabled>625 分频点位图发射</button>
-            </div>
-          </section>
-
-          <section class="glass panel" aria-label="功率衰减与通道时延">
-            <div class="panel-head"><h2>功率衰减 / 通道时延</h2><span class="ctl-tag">603 / 604 / 702</span></div>
-            <p class="ctl-note">衰减范围 0~89 dB（603 fAtten*），时延单位 ns（604 fDelay*）；只发送已填写的频点。600 仅含 4 个 1 频点明细，其余频点先点「查询频点信息 739」由 789 回填。</p>
-            <div class="table-wrap"><table class="ctl-freq-table">
-              <thead><tr><th>频点</th><th>衰减 dB</th><th>时延 ns</th><th>600/789 当前值</th></tr></thead>
-              <tbody id="ctl-atten-delay-body"><tr><td colspan="4" class="ctl-note">未连接</td></tr></tbody>
-            </table></div>
-            <div class="ctl-actions">
-              <button class="btn" type="button" data-need-conn id="ctl-603-apply" disabled>发送衰减 603</button>
-              <button class="btn" type="button" data-need-conn id="ctl-604-apply" disabled>发送时延 604</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-739-query" disabled>查询频点信息 739</button>
-            </div>
-            <h3 class="ctl-subhead">702 范围档位（Range Gear Setting，档位 1~5）</h3>
-            <div class="ctl-form">
-              <label class="field"><span>档位 n</span><input id="ctl-range-gear" type="number" value="1" min="1" max="5"></label>
-              <label class="field"><span>chn_delay[n]</span><input id="ctl-range-delay" type="number" step="any" placeholder="通道时延"></label>
-              <label class="field"><span>power_atten[n]</span><input id="ctl-range-atten" type="number" step="any" placeholder="功率衰减"></label>
-              <label class="field"><span>out_dist[n]</span><input id="ctl-range-dist" type="number" step="any" placeholder="递推距离"></label>
-            </div>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-702-range" disabled>发送范围档位 702</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-702-save" disabled>保存配置 702 save=1</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-737-lure" disabled>查询配置文件 737</button>
-            </div>
-          </section>
-
-          <section class="glass panel" aria-label="位置">
-            <div class="panel-head"><h2>位置</h2><span class="ctl-tag">601</span></div>
-            <div class="ctl-kv" id="ctl-pos-info"></div>
-            <div class="ctl-form">
-              <label class="field"><span>诱骗经度 dbLon（°，东正）</span><input id="ctl-lon" type="number" step="any" placeholder="104.0759937"></label>
-              <label class="field"><span>诱骗纬度 dbLat（°，北正）</span><input id="ctl-lat" type="number" step="any" placeholder="30.5611823"></label>
-              <label class="field"><span>诱骗高度 dbAlt（m）</span><input id="ctl-alt" type="number" step="any" placeholder="320"></label>
-            </div>
-            <div class="ctl-actions">
-              <button class="btn" type="button" data-need-conn id="ctl-601-apply" disabled>设置诱骗位置 601</button>
-              <button class="btn-ghost" type="button" id="ctl-pos-from-fix">填入 600 定位位置</button>
-              <button class="btn-ghost" type="button" id="ctl-pos-from-simu">填入当前诱骗位置</button>
-            </div>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-protocol-apply" disabled>设置708</button>
+                <button class="btn-ghost ctl-danger" type="button" data-need-conn id="ctl-reboot" disabled>重启605</button>
+              </div>
+              <div class="ctl-switches" id="ctl-device-switches"></div>
+            </details>
           </section>
         </div>
-
-        <!-- 右栏页签 -->
-        <section class="glass panel ctl-tabs-panel" aria-label="功能页签">
+        <section class="ctl-panel ctl-tabs-panel" aria-label="功能页签">
           <div class="ctl-tabs" role="tablist" aria-label="控制功能">
-            <button type="button" role="tab" aria-selected="true" data-tab="common">常用参数</button>
+            <button type="button" role="tab" aria-selected="true" data-tab="common">常用参数操作</button>
             <button type="button" role="tab" aria-selected="false" data-tab="expel">定向驱离</button>
             <button type="button" role="tab" aria-selected="false" data-tab="deny">区域拒止</button>
             <button type="button" role="tab" aria-selected="false" data-tab="circle">圆周运动</button>
@@ -199,198 +208,222 @@
           </div>
 
           <div class="ctl-tabpage" data-tabpage="common">
-            <h3 class="ctl-subhead">运动参数（608 / 609 / 701 / 704）</h3>
-            <div class="ctl-form">
-              <label class="field"><span>初速度大小 m/s（608 fInitSpeedVal）</span><input id="ctl-init-speed" type="number" step="any" value="10"></label>
-              <label class="field"><span>初速度方向 °（fInitSpeedHead）</span><input id="ctl-init-head" type="number" step="any" value="20"></label>
-              <label class="field"><span>加速度大小 m/s²（609 fAccSpeedVal）</span><input id="ctl-acc-speed" type="number" step="any" value="10"></label>
-              <label class="field"><span>加速度方向 °（fAccSpeedHead）</span><input id="ctl-acc-head" type="number" step="any" value="20"></label>
-              <label class="field"><span>垂直速度 m/s（701 fVertSpeed）</span><input id="ctl-vert-speed" type="number" step="any" value="10.5"></label>
-              <label class="field"><span>垂直方向（701 iVertDir）</span>
-                <select id="ctl-vert-dir"><option value="0" selected>0 · 向上</option><option value="1">1 · 向下</option></select></label>
-              <label class="field"><span>运动模式（704 iSwitchSportMode）</span>
-                <select id="ctl-sport-mode"><option value="1" selected>1 · 打开</option><option value="0">0 · 关闭</option></select></label>
-              <label class="field"><span>直线运动角度 °（704 fHeadMoveAngle，与圆周方向互斥）</span><input id="ctl-sport-angle" type="number" step="any" value="90"></label>
-              <label class="field"><span>圆周运动方向（704 iCircleMoveDir）</span>
-                <select id="ctl-sport-circle-dir"><option value="" selected>不发送</option><option value="0">0 · 顺时针</option><option value="1">1 · 逆时针</option></select></label>
+            <div class="ctl-row ctl-check-row">
+              <label class="ctl-check"><input type="checkbox" data-quick-sw="614,iAutoTranSw"> 上电自动发射</label>
+              <label class="ctl-check"><input type="checkbox" data-quick-sw="611,iAutoTimingSw"> 整点授时</label>
+              <label class="ctl-check"><input type="checkbox" id="ctl-sport-check"> 运动模式</label>
+              <label class="ctl-check"><input type="checkbox" data-quick-sw="707,iLowPowerSw"> 低功耗模式</label>
             </div>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-608-apply" disabled>初速度 608</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-609-apply" disabled>加速度 609</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-701-apply" disabled>垂直运动 701</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-704-apply" disabled>运动模式 704</button>
+            <div class="ctl-param-row"><span>初速度</span><b class="ctl-cur" id="ctl-cur-init">0.000 m/s</b>
+              <input id="ctl-init-speed" type="number" step="any" value="0"><span>m/s</span><span>方向</span>
+              <b class="ctl-cur" id="ctl-cur-init-head">0.000°</b><input id="ctl-init-head" type="number" step="any" value="0"><span>°</span>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-608-apply" disabled>设置</button></div>
+            <div class="ctl-param-row"><span>加速度</span><b class="ctl-cur">0.000 m/s²</b>
+              <input id="ctl-acc-speed" type="number" step="any" value="0"><span>m/s²</span><span>方向</span>
+              <b class="ctl-cur">0.000°</b><input id="ctl-acc-head" type="number" step="any" value="0"><span>°</span>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-609-apply" disabled>设置</button></div>
+            <div class="ctl-param-row"><span>垂直速度</span><b class="ctl-cur">0.000 m/s</b>
+              <input id="ctl-vert-speed" type="number" step="any" value="0"><span>m/s</span><span>方向</span>
+              <b class="ctl-cur">向上</b><select id="ctl-vert-dir"><option value="0" selected>向上</option><option value="1">向下</option></select>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-701-apply" disabled>设置</button></div>
+            <div class="ctl-param-row"><span>圆周半径</span><b class="ctl-cur" id="ctl-cur-cir">0.000 m</b>
+              <input id="ctl-cir-radius" type="number" step="any" value="0"><span>m</span><span>周期</span>
+              <b class="ctl-cur" id="ctl-cur-cycle">0.000 s</b><input id="ctl-cir-cycle" type="number" step="any" value="0"><span>s</span><span>方向</span>
+              <b class="ctl-cur">顺时针</b><select id="ctl-cir-dir"><option value="0" selected>顺时针</option><option value="1">逆时针</option></select>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-610-apply" disabled>设置</button></div>
+            <div class="ctl-param-row">
+              <label class="ctl-check"><input type="checkbox" id="ctl-newsport-check"> 新运动模式</label>
+              <select id="ctl-sport-mode"><option value="1" selected>直线角度</option><option value="0">关闭</option></select>
+              <b class="ctl-cur">0.000°</b><input id="ctl-sport-angle" type="number" step="any" value="90"><span>°</span>
+              <b class="ctl-cur">顺时针</b><select id="ctl-sport-circle-dir"><option value="" selected>逆时针</option><option value="0">顺时针</option><option value="1">逆时针</option></select>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-704-apply" disabled>设置</button></div>
+            <div class="ctl-row">
+              <label>诱骗模式709 <select id="ctl-decep-mode"><option value="0" selected>模式1</option><option value="1">模式2</option></select></label>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-709-apply" disabled>设置709</button>
+              <label>发射保护705 <select id="ctl-emit-guard"><option value="0" selected>常规</option><option value="1">巡检</option></select></label>
+              <label>iTime <input id="ctl-emit-time" type="number" value="10" min="6" max="600"></label>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-705-apply" disabled>设置705</button>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-706-apply" disabled>保持心跳706</button>
+              <label class="ctl-check"><input type="checkbox" id="ctl-706-auto"> 周期发706</label>
             </div>
-            <h3 class="ctl-subhead">诱骗模式与发射保护（709 / 705 / 706）</h3>
-            <div class="ctl-form">
-              <label class="field"><span>诱骗模式（709 iDecepMode）</span>
-                <select id="ctl-decep-mode"><option value="0" selected>0 · 诱骗模式 1</option><option value="1">1 · 诱骗模式 2</option></select></label>
-              <label class="field"><span>发射模式（705 iEmitMode）</span>
-                <select id="ctl-emit-guard"><option value="0" selected>0 · 常规</option><option value="1">1 · 巡检（自适应检测关闭发射）</option></select></label>
-              <label class="field"><span>自适应检测时间 s（705 iTime 6~600，默认 10）</span><input id="ctl-emit-time" type="number" value="10" min="6" max="600"></label>
+            <div class="ctl-sec-title">修改IP</div>
+            <div class="ctl-row">
+              <label>IP地址 <input id="ctl-net-ip" placeholder="192.168.10.101" autocomplete="off"></label>
+              <label>子网掩码 <input id="ctl-net-mask" placeholder="255.255.255.0" autocomplete="off"></label>
+              <label>网关 <input id="ctl-net-gate" placeholder="192.168.10.1" autocomplete="off"></label>
             </div>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-709-apply" disabled>设置诱骗模式 709</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-705-apply" disabled>发射超时保护 705</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-706-apply" disabled>发射保持心跳 706</button>
-              <label class="ctl-check"><input type="checkbox" id="ctl-706-auto"> 巡检模式下本页周期发 706（间隔取 iTime 一半，上限 30 s）</label>
+            <div class="ctl-row">
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-net-query" disabled>查询当前配置</button>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-net-apply" disabled>修改IP</button>
+              <span class="ctl-note">等待查询或修改设备网络参数（700）</span>
             </div>
-            <p class="ctl-note">常用开关（614 上电自动发射 / 611 整点授时 / 617 天线馈电 / 627 GNSS 接收 / 621 GNSS 屏蔽 / 707 低功耗 / 622 外部引脚）在左栏「连接与设备管理」内，状态以 600 回报为准。</p>
           </div>
 
           <div class="ctl-tabpage" data-tabpage="expel" hidden>
-            <p class="ctl-note">定向驱离走 625 航向诱导：先设驱离方向（iSwitchHeadingCtrl 0~360°）与档位，再开发射。航向诱导与诱骗信号模式同时只能生效一个。设备朝向 iDeviceHeading 需按设备实际指向实时更新。</p>
-            <div class="ctl-form">
-              <label class="field"><span>驱离方向 °（625 iSwitchHeadingCtrl）</span><input id="ctl-expel-angle" type="number" value="200" min="0" max="360"></label>
-              <label class="field"><span>设备朝向 °（625 iDeviceHeading）</span><input id="ctl-device-heading" type="number" value="0" min="0" max="360"></label>
-              <label class="field"><span>速度档位（625 iSwitchSpeedGear）</span>
-                <select id="ctl-expel-speed"><option value="1" selected>1 · 一档（默认）</option><option value="2">2 · 二档</option><option value="3">3 · 三档（坠机档位）</option></select></label>
-              <label class="field"><span>功率档位（625 iSwitchPowerGear）</span>
-                <select id="ctl-expel-power"><option value="1" selected>1 · 一档（默认）</option><option value="2">2 · 二档</option><option value="3">3 · 三档</option><option value="4">4 · 四档</option><option value="5">5 · 五档</option></select></label>
+            <p class="ctl-note">定向驱离走625航向诱导：先设方向与档位再开发射；航向诱导与诱骗信号模式同时只能生效一个。</p>
+            <div class="ctl-row">
+              <label>驱离方向° <input id="ctl-expel-angle" type="number" value="200" min="0" max="360"></label>
+              <label>设备朝向° <input id="ctl-device-heading" type="number" value="0" min="0" max="360"></label>
+              <label>速度档位 <select id="ctl-expel-speed"><option value="1" selected>一档</option><option value="2">二档</option><option value="3">三档</option></select></label>
+              <label>功率档位 <select id="ctl-expel-power"><option value="1" selected>一档</option><option value="2">二档</option><option value="3">三档</option><option value="4">四档</option><option value="5">五档</option></select></label>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-expel-apply" disabled>设置</button>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-expel-on" disabled>发射开</button>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-expel-off" disabled>发射关</button>
             </div>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-expel-apply" disabled>设置驱离参数 625</button>
-              <button class="btn" type="button" data-need-conn id="ctl-expel-on" disabled>驱离发射开 625</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-expel-off" disabled>发射关 625</button>
-            </div>
-            <div class="ctl-kv" id="ctl-786-info"></div>
           </div>
 
           <div class="ctl-tabpage" data-tabpage="deny" hidden>
-            <p class="ctl-note">协议无「区域多边形拒止」命令：区域拒止在本页由 621 GNSS 屏蔽、602 干扰模式（iWorkMode=2）与 625 压制干扰（iSwitchLureCtrl=4）组合实现，区域绘制/多边形下发未实现（无对应协议字段）。</p>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-621-on" disabled>GNSS 屏蔽开 621</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-621-off" disabled>GNSS 屏蔽关 621</button>
-              <button class="btn" type="button" data-need-conn id="ctl-deny-602" disabled>干扰发射（602 全频点）</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-deny-602-off" disabled>干扰关（602 全频点）</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-deny-625" disabled>压制干扰模式 625</button>
+            <p class="ctl-note">协议无区域多边形拒止命令，未实现区域绘制；由621屏蔽、602干扰、625压制干扰组合实现。</p>
+            <div class="ctl-row">
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-621-on" disabled>GNSS屏蔽开621</button>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-621-off" disabled>GNSS屏蔽关621</button>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-deny-602" disabled>干扰发射602</button>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-deny-602-off" disabled>干扰关602</button>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-deny-625" disabled>压制干扰625</button>
             </div>
-            <p class="ctl-note">621 备注：iSwitch 一直为 1 作为标识，其开/关通过 602 功放发射开关实现；本页「屏蔽关」发送 iSwitch=0，如设备不响应请用 602 全频点关。</p>
           </div>
 
           <div class="ctl-tabpage" data-tabpage="circle" hidden>
-            <h3 class="ctl-subhead">圆周运动（610）</h3>
-            <div class="ctl-form">
-              <label class="field"><span>半径 m（610 fCirRadius）</span><input id="ctl-cir-radius" type="number" step="any" value="100"></label>
-              <label class="field"><span>周期 s（610 fCirCycle）</span><input id="ctl-cir-cycle" type="number" step="any" value="200"></label>
-              <label class="field"><span>方向（610 iCirRotDir）</span>
-                <select id="ctl-cir-dir"><option value="0" selected>0 · 顺时针</option><option value="1">1 · 逆时针</option></select></label>
+            <div class="ctl-sec-title">特殊圆周运动623（圆周半径/周期在常用参数页）</div>
+            <div class="ctl-row">
+              <label>圆心经度 <input id="ctl-cir2-lon" type="number" step="any"></label>
+              <label>圆心纬度 <input id="ctl-cir2-lat" type="number" step="any"></label>
+              <label>圆心高度 <input id="ctl-cir2-alt" type="number" step="any" value="519"></label>
+              <label>半径m <input id="ctl-cir2-radius" type="number" step="any" value="100"></label>
+              <label>周期s <input id="ctl-cir2-cycle" type="number" step="any" value="200"></label>
+              <label>方向 <select id="ctl-cir2-dir"><option value="0" selected>顺时针</option><option value="1">逆时针</option></select></label>
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-623-apply" disabled>设置623</button>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-circle-625" disabled>圆周诱骗625</button>
             </div>
-            <div class="ctl-actions"><button class="btn-ghost" type="button" data-need-conn id="ctl-610-apply" disabled>设置圆周运动 610</button></div>
-            <h3 class="ctl-subhead">特殊圆周运动（623，指定圆心）</h3>
-            <div class="ctl-form">
-              <label class="field"><span>圆心经度 dbCenterLon</span><input id="ctl-cir2-lon" type="number" step="any" placeholder="104.0759937"></label>
-              <label class="field"><span>圆心纬度 dbCenterLat</span><input id="ctl-cir2-lat" type="number" step="any" placeholder="30.5611823"></label>
-              <label class="field"><span>圆心高度 dbCenterAlt（m）</span><input id="ctl-cir2-alt" type="number" step="any" value="519"></label>
-              <label class="field"><span>半径 m（623 dbCirRadius）</span><input id="ctl-cir2-radius" type="number" step="any" value="100"></label>
-              <label class="field"><span>周期 s（623 dbCirCycle）</span><input id="ctl-cir2-cycle" type="number" step="any" value="200"></label>
-              <label class="field"><span>方向（623 iCirRotDir）</span>
-                <select id="ctl-cir2-dir"><option value="0" selected>0 · 顺时针</option><option value="1">1 · 逆时针</option></select></label>
+            <div class="ctl-row">
+              <label>radius <input id="ctl-cfg-radius" type="number" step="any"></label>
+              <label>shift_dist <input id="ctl-cfg-shift-dist" type="number" step="any"></label>
+              <label>shift_dir <input id="ctl-cfg-shift-dir" type="number" step="any"></label>
+              <label>dir <input id="ctl-cfg-dir" type="number" min="0" max="1"></label>
+              <label>user_alt <input id="ctl-cfg-user-alt" type="number" step="any"></label>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-702-circle" disabled>圆周参数702</button>
             </div>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-623-apply" disabled>设置特殊圆周 623</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-circle-625" disabled>圆周诱骗模式 625（iSwitchLureCtrl=2）</button>
-            </div>
-            <h3 class="ctl-subhead">702 圆周诱导参数（Circle Gear Setting）</h3>
-            <div class="ctl-form">
-              <label class="field"><span>radius</span><input id="ctl-cfg-radius" type="number" step="any" placeholder="半径"></label>
-              <label class="field"><span>shift_dist</span><input id="ctl-cfg-shift-dist" type="number" step="any" placeholder="偏移距离"></label>
-              <label class="field"><span>shift_dir</span><input id="ctl-cfg-shift-dir" type="number" step="any" placeholder="偏移方向"></label>
-              <label class="field"><span>dir（0 或 1）</span><input id="ctl-cfg-dir" type="number" min="0" max="1" placeholder="0/1"></label>
-              <label class="field"><span>user_alt</span><input id="ctl-cfg-user-alt" type="number" step="any" placeholder="用户高度"></label>
-            </div>
-            <div class="ctl-actions"><button class="btn-ghost" type="button" data-need-conn id="ctl-702-circle" disabled>发送圆周诱导参数 702</button></div>
           </div>
 
           <div class="ctl-tabpage" data-tabpage="fixed" hidden>
-            <p class="ctl-note">定点诱捕（628）：iFpdeFuncEn 固定为 1，后面参数必填；频点开关 iFreqSignalEn 为位图（Bit0 GPS-L1、Bit1 BDS-B1I、Bit2 GLO-G1、Bit3 GAL-E1…，与 600 iDevType 同序）。</p>
+            <p class="ctl-note">定点诱捕628：iFpdeFuncEn=1，频点位图与iDevType同序。</p>
             <div class="ctl-form" id="ctl-628-form"></div>
-            <p class="ctl-note">频点信号开关 iFreqSignalEn：</p>
-            <div class="ctl-freq-switches" id="ctl-628-freqs"><span class="ctl-note">未连接：连接后按支持频点列出</span></div>
-            <div class="ctl-actions">
-              <button class="btn" type="button" data-need-conn id="ctl-628-apply" disabled>开启定点诱捕 628</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-629-apply" disabled>更新无人机位置 629</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-630-apply" disabled>自由模式 630（关定点诱捕）</button>
+            <div class="ctl-freq-switches" id="ctl-628-freqs"></div>
+            <div class="ctl-row">
+              <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-628-apply" disabled>开启定点诱捕628</button>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-629-apply" disabled>更新无人机629</button>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-630-apply" disabled>自由模式630</button>
             </div>
-            <h3 class="ctl-subhead">702 禁飞区坐标（No Fly Spot List）</h3>
-            <div class="ctl-form">
-              <label class="field"><span>经度 lon</span><input id="ctl-nofly-lon" type="number" step="any" placeholder="104.0759937"></label>
-              <label class="field"><span>纬度 lat</span><input id="ctl-nofly-lat" type="number" step="any" placeholder="30.5611823"></label>
-              <label class="field"><span>高度 alt（m）</span><input id="ctl-nofly-alt" type="number" step="any" value="320"></label>
+            <div class="ctl-row">
+              <label>禁飞区经度 <input id="ctl-nofly-lon" type="number" step="any"></label>
+              <label>纬度 <input id="ctl-nofly-lat" type="number" step="any"></label>
+              <label>高度 <input id="ctl-nofly-alt" type="number" step="any" value="320"></label>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-nofly-add" disabled>增加702</button>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-nofly-del" disabled>删除702</button>
+              <button class="btn-ghost" type="button" data-need-conn id="ctl-737-nofly" disabled>查询737</button>
             </div>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-nofly-add" disabled>增加坐标 702（+）</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-nofly-del" disabled>删除坐标 702（-）</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-737-nofly" disabled>查询禁飞区 737</button>
-            </div>
-            <p class="ctl-note">删除/修改需先查询已有坐标（小数有效位数 6 位）；修改（=）本页未实现，请用 B4 协议页组帧。</p>
+            <p class="ctl-note">禁飞区修改（=）未实现，请用B4协议页组帧。</p>
           </div>
 
           <div class="ctl-tabpage" data-tabpage="portable" hidden>
-            <p class="ctl-note">便携式诱骗控制（625 + 702）：须先功能选择再发射开关；航向诱导与诱骗信号模式同时只能生效一个。625 默认关闭，先 702 设 file_cfg_sw=1。</p>
-            <div class="ctl-form">
-              <label class="field"><span>诱骗信号模式（625 iSwitchLureCtrl）</span>
-                <select id="ctl-lure-ctrl">
-                  <option value="1" selected>1 · 未选择诱骗模式</option><option value="2">2 · 圆周运动诱骗</option>
-                  <option value="3">3 · 迫降诱骗（需配置文件禁飞区坐标）</option><option value="4">4 · 压制干扰</option>
+            <div class="ctl-port-status">
+              <span>运行状态</span><b class="ctl-green" id="ctl-p-run">—</b><span>发射状态</span><b class="ctl-blue" id="ctl-p-emit">信号关闭</b>
+              <span>接收状态</span><b class="ctl-green" id="ctl-p-recv">—</b><span>告警状态</span><b class="ctl-orange" id="ctl-p-warn">—</b>
+              <span>设备工作模式</span><b class="ctl-muted" id="ctl-p-mode">未知模式</b><span>设备朝向</span><b class="ctl-blue" id="ctl-p-heading">0°</b>
+              <span>驱离方向</span><b class="ctl-blue" id="ctl-p-expel">0°</b><span>功率挡位</span><b class="ctl-blue" id="ctl-p-power">一档 · 40 dB</b>
+              <span>速度挡位</span><b class="ctl-blue" id="ctl-p-speed">一档 · 5 m/s</b><span></span><b></b>
+            </div>
+            <div class="ctl-kv" id="ctl-786-info"></div>
+            <div class="ctl-lockbar">
+              <span>⚠ <b>便携式诱骗控制已锁定</b><br><small>请先开启配置文件使能，设备确认后可操作。</small></span>
+              <button class="ctl-btn-orange" type="button" data-need-conn id="ctl-lock-open" disabled>开启配置文件使能</button>
+              <button class="btn-ghost" type="button" id="ctl-open-config-tool">打开配置参数工具</button>
+            </div>
+            <div class="ctl-row"><span>诱骗模式</span>
+              <button class="ctl-mode-btn is-active" type="button" data-lure="1">未知模式</button>
+              <button class="ctl-mode-btn" type="button" data-lure="2">圆周/坠机</button>
+              <button class="ctl-mode-btn" type="button" data-lure="3">迫降</button>
+              <button class="ctl-mode-btn" type="button" data-lure="4">压制干扰</button>
+              <span class="ctl-grow"></span>
+              <button class="ctl-mode-btn" type="button" id="ctl-expel-mode-btn">驱离模式</button>
+            </div>
+            <div class="ctl-port-grid">
+              <div>
+                <div class="ctl-row"><label>设备朝向 <input id="ctl-portable-heading" type="number" value="0" min="0" max="360">°</label>
+                  <label>驱离方向 <input id="ctl-heading-ctrl" type="number" value="200" min="0" max="360">°</label></div>
+                <div class="ctl-row"><span>速度挡位</span>
+                  <button class="ctl-gear" type="button" data-gear="speed,1">1<small>5m/s</small></button>
+                  <button class="ctl-gear" type="button" data-gear="speed,2">2<small>10m/s</small></button>
+                  <button class="ctl-gear" type="button" data-gear="speed,3">3<small>20m/s</small></button></div>
+                <div class="ctl-row"><span>功率挡位</span>
+                  <button class="ctl-gear" type="button" data-gear="power,1">1<small>40dB</small></button>
+                  <button class="ctl-gear" type="button" data-gear="power,2">2<small>30dB</small></button>
+                  <button class="ctl-gear" type="button" data-gear="power,3">3<small>20dB</small></button>
+                  <button class="ctl-gear" type="button" data-gear="power,4">4<small>10dB</small></button>
+                  <button class="ctl-gear" type="button" data-gear="power,5">5<small>0dB</small></button></div>
+                <div class="ctl-row"><span>发射频点</span>
+                  <button class="ctl-mode-btn" type="button" data-need-conn data-preset="all" disabled>全频点</button>
+                  <button class="ctl-mode-btn" type="button" data-need-conn data-preset="g12" disabled>1.2G</button>
+                  <button class="ctl-mode-btn" type="button" data-need-conn data-preset="g15" disabled>1.5G</button>
+                  <button class="ctl-mode-btn" type="button" data-need-conn data-preset="four" disabled>四频点</button>
+                  <span class="ctl-sec" id="ctl-emit-sec2">0秒</span></div>
+              </div>
+              <div class="ctl-compass" aria-label="设备朝向罗盘">
+                <span class="ctl-compass-n">正北</span><span class="ctl-compass-ne">东北</span><span class="ctl-compass-e">正东</span>
+                <span class="ctl-compass-se">东南</span><span class="ctl-compass-s">正南</span><span class="ctl-compass-sw">西南</span>
+                <span class="ctl-compass-w">正西</span><span class="ctl-compass-nw">西北</span>
+                <b id="ctl-compass-val">0°</b>
+              </div>
+            </div>
+            <div class="ctl-compass-cap ctl-blue" id="ctl-compass-cap">0° 正北方向</div>
+            <details><summary>便携参数明细（625/702）</summary>
+              <div class="ctl-row">
+                <label>诱骗模式 <select id="ctl-lure-ctrl">
+                  <option value="1" selected>未选择</option><option value="2">圆周运动</option><option value="3">迫降</option><option value="4">压制干扰</option>
                 </select></label>
-              <label class="field"><span>航向诱导方向 °（625 iSwitchHeadingCtrl）</span><input id="ctl-heading-ctrl" type="number" value="200" min="0" max="360"></label>
-              <label class="field"><span>设备朝向 °（625 iDeviceHeading）</span><input id="ctl-portable-heading" type="number" value="0" min="0" max="360"></label>
-              <label class="field"><span>速度档位（625 iSwitchSpeedGear）</span>
-                <select id="ctl-speed-gear"><option value="1" selected>1 · 一档（默认）</option><option value="2">2 · 二档</option><option value="3">3 · 三档（坠机档位）</option></select></label>
-              <label class="field"><span>功率档位（625 iSwitchPowerGear）</span>
-                <select id="ctl-power-gear"><option value="1" selected>1 · 一档（默认）</option><option value="2">2 · 二档</option><option value="3">3 · 三档</option><option value="4">4 · 四档</option><option value="5">5 · 五档</option></select></label>
-            </div>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-portable-apply" disabled>设置便携参数 625</button>
-              <button class="btn" type="button" data-need-conn id="ctl-portable-on" disabled>发射开 625</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-portable-off" disabled>发射关 625</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-portable-bitmap" disabled>分频点位图发射 625</button>
-            </div>
-            <h3 class="ctl-subhead">702 配置开关与速度档位</h3>
-            <div class="ctl-form">
-              <label class="field"><span>file_cfg_sw（Config，1/0）</span>
-                <select id="ctl-file-cfg"><option value="1" selected>1 · 打开（625 生效）</option><option value="0">0 · 关闭</option></select></label>
-              <label class="field"><span>auto_local_sw（Config，1/0）</span>
-                <select id="ctl-auto-local"><option value="1" selected>1</option><option value="0">0</option></select></label>
-              <label class="field"><span>sharp_speed[1]（Speed Gear）</span><input id="ctl-sharp-1" type="number" step="any" placeholder="一档速度"></label>
-              <label class="field"><span>sharp_speed[2]</span><input id="ctl-sharp-2" type="number" step="any" placeholder="二档速度"></label>
-              <label class="field"><span>sharp_speed[3]</span><input id="ctl-sharp-3" type="number" step="any" placeholder="三档速度"></label>
-            </div>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-702-config" disabled>发送配置开关 702</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-702-speed" disabled>发送速度档位 702</button>
-              <button class="btn-ghost" type="button" data-need-conn id="ctl-737-config" disabled>查询配置开关 737</button>
-            </div>
-            <div class="ctl-kv" id="ctl-787-info"></div>
+                <label>速度档位 <select id="ctl-speed-gear"><option value="1" selected>一档</option><option value="2">二档</option><option value="3">三档</option></select></label>
+                <label>功率档位 <select id="ctl-power-gear"><option value="1" selected>一档</option><option value="2">二档</option><option value="3">三档</option><option value="4">四档</option><option value="5">五档</option></select></label>
+                <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-portable-apply" disabled>设置625</button>
+                <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-portable-on" disabled>发射开</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-portable-off" disabled>发射关</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-portable-bitmap" disabled>位图发射</button>
+              </div>
+              <div class="ctl-row">
+                <label>file_cfg_sw <select id="ctl-file-cfg"><option value="1" selected>1打开</option><option value="0">0关闭</option></select></label>
+                <label>auto_local_sw <select id="ctl-auto-local"><option value="1" selected>1</option><option value="0">0</option></select></label>
+                <label>sharp_speed1 <input id="ctl-sharp-1" type="number" step="any"></label>
+                <label>2 <input id="ctl-sharp-2" type="number" step="any"></label>
+                <label>3 <input id="ctl-sharp-3" type="number" step="any"></label>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-702-config" disabled>配置开关702</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-702-speed" disabled>速度档位702</button>
+                <button class="btn-ghost" type="button" data-need-conn id="ctl-737-config" disabled>查询737</button>
+              </div>
+              <div class="ctl-kv" id="ctl-787-info"></div>
+            </details>
           </div>
 
           <div class="ctl-tabpage" data-tabpage="map" hidden>
-            <p class="ctl-note">位置地图为本地经纬度示意（无在线地图瓦片，未接入第三方地图）：显示 600 定位位置、当前诱骗位置与左栏输入位置；点击画布按当前中心与跨度回填左栏经纬度。</p>
-            <div class="ctl-form">
-              <label class="field"><span>中心经度</span><input id="ctl-map-lon" type="number" step="any" placeholder="自动取定位/诱骗位置"></label>
-              <label class="field"><span>中心纬度</span><input id="ctl-map-lat" type="number" step="any" placeholder="自动取定位/诱骗位置"></label>
-              <label class="field"><span>跨度 °（横向）</span><input id="ctl-map-span" type="number" step="any" value="0.05" min="0.001"></label>
+            <p class="ctl-note">本地经纬度示意（无在线地图瓦片，未接入第三方地图），点击回填左栏经纬度。</p>
+            <div class="ctl-row">
+              <label>中心经度 <input id="ctl-map-lon" type="number" step="any"></label>
+              <label>中心纬度 <input id="ctl-map-lat" type="number" step="any"></label>
+              <label>跨度° <input id="ctl-map-span" type="number" step="any" value="0.05" min="0.001"></label>
+              <button class="btn-ghost" type="button" id="ctl-map-refresh">刷新</button>
+              <span class="ctl-note" id="ctl-map-note"></span>
             </div>
             <canvas id="ctl-map-canvas" width="880" height="520" aria-label="位置示意地图"></canvas>
-            <div class="ctl-actions">
-              <button class="btn-ghost" type="button" id="ctl-map-refresh">刷新示意地图</button>
-              <span class="ctl-note" id="ctl-map-note">图例：● 定位位置（dbFix） ● 诱骗位置（dbSimu） ● 输入位置</span>
-            </div>
           </div>
         </section>
       </div>
 
-      <section class="glass panel" aria-label="收发日志">
-        <div class="panel-head"><h2>收发日志</h2>
-          <span class="ctl-actions-inline">
-            <button class="btn-ghost" type="button" id="ctl-log-clear">清空</button>
-            <button class="btn-ghost" type="button" id="ctl-log-copy">复制日志</button>
-          </span>
-        </div>
+      <section class="ctl-panel" aria-label="收发日志">
+        <div class="ctl-row"><span class="ctl-sec-title">收发日志</span><span class="ctl-grow"></span>
+          <button class="btn-ghost" type="button" id="ctl-log-clear">清空</button>
+          <button class="btn-ghost" type="button" id="ctl-log-copy">复制日志</button></div>
         <div class="ctl-log" id="ctl-log" aria-live="polite"></div>
       </section>
     </main>
   </div>
-<script src="/static/control.js?v=20261230a"></script>
+<script src="/static/control.js?v=20261230b"></script>
 </body>
 </html>
