@@ -1103,15 +1103,6 @@
   $("ctl-preset-any").addEventListener("click", function(){
     var d=$("ctl-any-freq"); d.open=!d.open;
   });
-  document.querySelectorAll("[data-step]").forEach(function(btn){
-    btn.addEventListener("click", function(){
-      var parts=btn.dataset.step.split(","), input=$(parts[0]);
-      input.value=(Number(input.value||0)+Number(parts[1])).toFixed(2);
-      input.dispatchEvent(new Event("input"));
-    });
-  });
-  $("ctl-atten-slider").addEventListener("input", function(){ $("ctl-atten-val").value=Number(this.value).toFixed(2); });
-  $("ctl-atten-val").addEventListener("input", function(){ $("ctl-atten-slider").value=this.value; });
   document.querySelectorAll("[data-quick-sw]").forEach(function(cb){
     cb.addEventListener("change", function(){
       var parts=cb.dataset.quickSw.split(","), payload={}; payload[parts[1]]=cb.checked?1:0;

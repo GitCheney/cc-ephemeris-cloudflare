@@ -151,3 +151,49 @@ button:disabled{opacity:.45;cursor:not-allowed}
 @media (max-width:640px){.ctl-status-grid{display:flex}.ctl-pos-table input{width:104px}}
 .control-main input[type=checkbox]{width:15px;height:15px;flex:0 0 15px;accent-color:#1677ff}
 .control-main input[type=range]{padding:0;border:0;background:transparent}
+
+/* 2026-12-30 细节调整: 两行发射/无横滑/对半位置/便携挡位 */
+.ctl-fit-row{flex-wrap:nowrap;overflow:visible;gap:5px}
+.ctl-fit-row>*{min-width:0}
+.ctl-fit-row label{gap:4px}
+.ctl-emit-row select{width:92px;flex:0 1 92px}
+.ctl-emit-row .ctl-btn-red{flex:1 1 0;padding:0 4px}
+.ctl-emit-row .ctl-sec{flex:0 0 auto;font-size:14px}
+.ctl-atten-row select,.ctl-delay-row select{width:78px;flex:0 1 78px}
+.ctl-atten-row input[type=number],.ctl-delay-row input[type=number]{width:60px;flex:0 1 60px}
+.ctl-atten-row .ctl-mean,.ctl-delay-row .ctl-mean{padding:0 7px}
+.ctl-atten-row .ctl-btn-blue,.ctl-delay-row .ctl-btn-blue{padding:0 12px}
+.ctl-net-row{gap:5px}
+.ctl-net-row input:not([type]){width:106px;flex:0 1 106px}
+.ctl-net-row .ctl-btn-blue{padding:0 10px}
+/* 位置表: 模拟/设备两列对半, 输入框增宽 */
+.ctl-pos-table{table-layout:fixed}
+.ctl-pos-table th:first-child,.ctl-pos-table td:first-child{width:44px}
+.ctl-pos-table th:nth-child(2),.ctl-pos-table td:nth-child(2),
+.ctl-pos-table th:nth-child(3),.ctl-pos-table td:nth-child(3){width:calc((100% - 44px)/2)}
+.ctl-pos-table td:nth-child(2){white-space:nowrap}
+.ctl-pos-table input{width:calc(100% - 24px);max-width:none;box-sizing:border-box}
+.ctl-dev-val{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 圆周半径/新运动模式一行不溢出 */
+.ctl-param-row{overflow:visible}
+.ctl-cir-row,.ctl-newsport-row{gap:4px}
+.ctl-cir-row input[type=number],.ctl-newsport-row input[type=number]{width:50px;flex:0 1 50px}
+.ctl-cir-row select,.ctl-newsport-row select{max-width:84px;flex:0 1 auto}
+.ctl-cir-row .ctl-cur,.ctl-newsport-row .ctl-cur{font-size:12px}
+.ctl-newsport-row .ctl-check{gap:4px}
+/* 便携式诱骗控制 */
+.ctl-port-mode-row .ctl-mode-btn{flex:0 1 auto;padding:0 10px}
+.ctl-port-mode-row .ctl-grow{min-width:4px}
+.ctl-port-grid{grid-template-columns:minmax(0,1fr) 156px}
+.ctl-port-input-row{gap:14px}
+.ctl-port-input-row input[type=number]{width:58px;flex:0 0 58px}
+.ctl-gear-row{align-items:center}
+.ctl-gear-row>span:first-child,.ctl-port-freq-row>span:first-child{width:58px;flex:0 0 58px}
+.control-main .ctl-gear{height:46px;flex:0 0 64px;justify-content:center;gap:2px;line-height:1.15;padding:3px 0;font-size:15px}
+.ctl-gear small{line-height:1.1;font-size:11px}
+.ctl-port-freq-row .ctl-mode-btn{flex:1 1 0;padding:0 4px}
+.ctl-port-freq-row .ctl-sec{flex:0 0 auto;font-size:14px;margin:0}
+.ctl-compass-wrap{min-width:0}
+.ctl-compass{margin:0 auto}
+.ctl-compass-cap{margin-top:4px;white-space:nowrap}
+@media (max-width:640px){.ctl-port-grid{grid-template-columns:minmax(0,1fr)}.ctl-gear{flex-basis:56px}}
