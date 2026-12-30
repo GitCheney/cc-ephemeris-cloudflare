@@ -20,7 +20,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css?v=20261227">
 <link rel="stylesheet" href="/static/optics.css?v=20261230a">
-<link rel="stylesheet" href="/static/control.css?v=20261230j">
+<link rel="stylesheet" href="/static/control.css?v=20261230k">
 </head>
 <body class="control-page">
   <aside class="sidebar">
@@ -57,15 +57,15 @@
       <div class="ctl-conn-row">
         <span class="status" id="ctl-conn-badge" data-state="unknown"><span class="status-dot"></span><span id="ctl-conn-text">未连接</span></span>
         <label>设备IP <input id="ctl-host" inputmode="decimal" placeholder="192.168.10.118" autocomplete="off"></label>
-        <label>端口 <input id="ctl-port" type="number" value="9099" min="1" max="65535"></label>
-        <label>接收 <input id="ctl-recv-port" type="number" value="9098" min="1" max="65535"></label>
-        <label>桥接 <input id="ctl-bridge-port" type="number" value="8765" min="1" max="65535"></label>
-        <select id="ctl-local-ip" title="本地 IP（桥接枚举）"><option value="">本地IP自动</option></select>
+        <button class="btn-ghost" type="button" id="ctl-search">搜索</button>
         <button class="btn ctl-btn-blue" type="button" id="ctl-connect">连接</button>
         <button class="btn-ghost" type="button" id="ctl-disconnect" disabled>断开</button>
-        <button class="btn-ghost" type="button" data-need-conn data-send="636" disabled>查询心跳636</button>
-        <button class="btn-ghost" type="button" data-need-conn id="ctl-query-736" disabled>查询参数736</button>
-        <span class="ctl-note" id="ctl-login-state">未登录</span>
+        <span class="ctl-search-results" id="ctl-search-results"></span>
+        <input id="ctl-port" type="hidden" value="9099">
+        <input id="ctl-recv-port" type="hidden" value="9020">
+        <input id="ctl-bridge-port" type="hidden" value="8765">
+        <select id="ctl-local-ip" hidden><option value="">本地IP自动</option></select>
+        <span id="ctl-login-state" hidden>未登录</span>
       </div>
 
       <!-- 系统状态条 -->
@@ -410,6 +410,6 @@
       </section>
     </main>
   </div>
-<script src="/static/control.js?v=20261230j"></script>
+<script src="/static/control.js?v=20261230k"></script>
 </body>
 </html>
