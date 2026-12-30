@@ -145,6 +145,9 @@ for (const kw of ["/api/v1/b4_gps", "/api/v1/b4_bds", "/api/v1/b4_glo", "/api/v1
   ok(ctlJs.includes(kw), `control.js 含 ${kw}`);
 ok(ctlJs.includes("freqEphCount") && ctlJs.includes("renderFreqList") && ctlJs.includes("is-eph-none") && ctlJs.includes("is-eph-low"), "设备类型星历数取 789 iSatNum 并按 0红/1-2黄/>=3绿着色");
 ok(readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-chip.is-eph-none"), "control.css 星历数颜色样式");
+ok(ctlJs.includes("ctl-freq-break") && ctlJs.includes("% 15 === 0") &&
+  readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-break{flex:0 0 100%"),
+  "设备类型每行最多15个频点换行无横向滚动");
 ok(ctlJs.includes("renderAttenDelayMean") && ctlJs.includes("dataN") && ctlJs.includes("aFreqInfo") && ctlJs.includes("Object.assign({}, state.freq789"), "衰减/时延 600无数据频点取789合并均值与明细");
 const opticsCss = readFileSync(pub("/static/optics.css"), "utf8");
 ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::-webkit-scrollbar"),
