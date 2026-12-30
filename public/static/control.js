@@ -1776,11 +1776,11 @@
         if (i === 0) ctx.moveTo(xy[0], xy[1]); else ctx.lineTo(xy[0], xy[1]);
       });
       ctx.stroke(); ctx.lineWidth = 1;
-      /* 轨迹按点标记: 每点画明显圆点 */
+      /* 轨迹按点标记: 每点画半径 6px 红色圆点 + 白描边, 确保可见 */
       mapState.track.forEach(function (pt) {
         var xy = xyOf(pt[0], pt[1]);
-        ctx.fillStyle = "#cf222e"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.arc(xy[0], xy[1], 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "#cf222e"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(xy[0], xy[1], 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       });
       ctx.lineWidth = 1;
     }
@@ -1788,6 +1788,11 @@
       ["设备定位", hbNum(state.hb, "dbFixLon"), hbNum(state.hb, "dbFixLat"), "#1a7f37"],
       ["模拟位置", hbNum(state.hb, "dbSimuLon"), hbNum(state.hb, "dbSimuLat"), "#cf222e"],
     ];
+    /* 输入位置标记仅勾选「输入」(编辑模式) 时显示, 未勾选不显示 */
+    var posInputEl = $("ctl-pos-input");
+    if (posInputEl && posInputEl.checked) {
+      points.push(["输入位置", numOf("ctl-lon"), numOf("ctl-lat"), "#0969da"]);
+    }
     ctx.font = "bold 12px sans-serif";
     points.forEach(function (pt) {
       if (pt[1] === null || pt[2] === null) return;
@@ -1978,6 +1983,12 @@
   });
   $("ctl-pos-input").addEventListener("change", function(){
     if(!this.checked) renderStatus();
+    drawMap(); // 输入位置标记随勾选即时显示/隐藏
+  });
+  ["ctl-lon", "ctl-lat"].forEach(function (id) {
+    $(id).addEventListener("input", function () {
+      if ($("ctl-pos-input").checked) drawMap(); // 编辑时输入位置标记实时跟随
+    });
   });
   $("ctl-syncloc-check").addEventListener("change", function(){
     if(!send("702",{Config:"[auto_local_sw = "+(this.checked?1:0)+"]"})) { this.checked=!this.checked; return; }
