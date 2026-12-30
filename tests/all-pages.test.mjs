@@ -116,8 +116,11 @@ ok(res.status === 200, "/control 200");
 for (const kw of ["设备控制", "系统状态", "发射模式", "设备类型", "602/625诱骗信号发射",
   "603/702 信号衰减", "604 信号时延", "位置与设备管理参数", "常用参数操作", "定向驱离", "区域拒止",
   "圆周运动", "定点诱骗", "便携式诱骗控制", "位置地图", "查询心跳636", "全频点", "任意频点",
-  "自动补偿时延", "模拟位置(显示模式)", "便携式诱骗控制已锁定", "速度挡位", "功率挡位", "修改IP"])
+  "自动", "模拟位置(显示模式)", "便携式诱骗控制已锁定", "速度挡位", "功率挡位", "修改IP"])
   ok(ctlHtml.includes(kw), `设备控制页含 ${kw}`);
+ok(!ctlHtml.includes("ctl-atten-slider") && !ctlHtml.includes("自动补偿时延") && !ctlHtml.includes("查询当前配置"),
+  "设备控制页无衰减滑杆/旧文案");
+ok(ctlHtml.includes('id="ctl-net-query" disabled>查询</button>'), "修改IP查询按钮文案");
 ok(ctlHtml.includes('aria-current="page"') && ctlHtml.includes('href="/control"'), "设备控制页导航高亮当前页");
 ok(ctlHtml.includes('rel="canonical" href="https://eph.bot-chat.eu.org/control"'), "设备控制页 canonical");
 ok(ctlHtml.includes('property="og:title"') && ctlHtml.includes('name="description"'), "设备控制页 description/OG");
