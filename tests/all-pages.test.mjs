@@ -120,7 +120,7 @@ for (const kw of ["设备控制", "系统状态", "发射模式", "设备类型"
   ok(ctlHtml.includes(kw), `设备控制页含 ${kw}`);
 ok(!ctlHtml.includes('data-tab="expel"') && !ctlHtml.includes('data-tab="circle"') && !ctlHtml.includes('data-tab="fixed"') && (ctlHtml.match(/data-tab=/g) || []).length === 4,
   "设备控制右栏仅 4 个页签");
-ok(!ctlHtml.includes("ctl-atten-slider") && !ctlHtml.includes("自动补偿时延") && !ctlHtml.includes("查询当前配置"),
+ok(!ctlHtml.includes("ctl-atten-slider") && !ctlHtml.includes("查询当前配置"),
   "设备控制页无衰减滑杆/旧文案");
 ok(ctlHtml.includes('id="ctl-net-query" disabled>查询</button>'), "修改IP查询按钮文案");
 ok(ctlHtml.includes('aria-current="page"') && ctlHtml.includes('href="/control"'), "设备控制页导航高亮当前页");
@@ -241,4 +241,39 @@ ok(ctlHtml.includes('id="ctl-show-cmd"') && !ctlHtml.includes('id="ctl-show-cmd"
 ok(ctlJs.includes("send701(true)") && ctlJs.includes("send701(false)") && ctlJs.includes("manual ? null : { silent: true }") && ctlJs.includes('sendRawFrame(buildFrame("736"') && ctlJs.includes('sendRawFrame(buildFrame("739"') && ctlJs.includes("sendRawFrame(cur.frame)"), "所有循环帧不参与指令显示701垂直736739星历加注禁飞区自动复查");
 ok(ctlHtml.includes('class="ctl-conn-main"') && readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-conn-main{display:flex;flex-wrap:nowrap") && readFileSync(pub("/static/control.css"), "utf8").includes("overflow-x:auto;scrollbar-width:thin;padding-bottom:2px"), "连接行与SN一行不换行窄屏横滑搜索下一行");
 ok(ctlHtml.includes("ARM — 未知") && ctlHtml.includes("FPGA — 未知") && ctlJs.includes('verAuth("ARM", d.arm, d.authA)') && ctlJs.includes('verAuth("FPGA", d.fpga, d.authF)') && ctlJs.includes('"已授权"') && ctlJs.includes('"未授权"') && ctlJs.includes('"未知"') && ctlJs.includes('"is-auth"') && ctlJs.includes('"is-unauth"'), "ARM与FPGA版本加授权状态合并显示已授权绿未授权红未知灰");
+
+// 区域拒止机场选择: 数据量/筛选/双击601/距离排序
+const airportsJs = readFileSync(pub("/static/airports.js"), "utf8");
+const airportRows = [...airportsJs.matchAll(/^\[(-?[\d.]+),(-?[\d.]+),"([^"]+)"\]/gm)]
+  .map((m) => [Number(m[1]), Number(m[2]), m[3]]);
+ok(airportRows.length === 1177, `机场数据 ${airportRows.length} 个(去重西悉尼后)`);
+ok(airportRows.every(([lat, lon, name]) => lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 && name),
+  "机场经纬度范围合法");
+ok(airportRows.filter((a) => a[2] === "西悉尼国际机场").length === 1, "西悉尼重复项已去重");
+ok(ctlHtml.includes('src="/static/airports.js') &&
+  ctlHtml.indexOf("/static/airports.js") < ctlHtml.indexOf("/static/control.js"),
+  "control.html 先引入 airports.js 再 control.js");
+for (const kw of ["ctl-airport-ref", "模拟位置", "设备定位", "ctl-airport-filter", "筛选机场名称",
+  "ctl-airport-refresh", "刷新列表", "ctl-airport-coord", "参考坐标", "ctl-airport-delay-auto",
+  "自动补偿时延", "ctl-airport-delay-mean", "ctl-airport-body", "已选目标", "ctl-airport-apply",
+  "设置为模拟位置"])
+  ok(ctlHtml.includes(kw), `区域拒止机场页含 ${kw}`);
+ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
+  ctlJs.includes("rows.sort") && ctlJs.includes("x.dist - y.dist") &&
+  ctlJs.includes("a[2].indexOf(kw) >= 0") && ctlJs.includes('addEventListener("dblclick"') &&
+  ctlJs.includes("applyAirport601") && ctlJs.includes('send("601", { dbLon: selectedAirport[1], dbLat: selectedAirport[0], dbAlt: alt })') &&
+  ctlJs.includes('btn.dataset.tab === "deny") renderAirportList()'),
+  "机场距离Haversine升序名称筛选双击与按钮发601进页签刷新");
+{ // 截图参考坐标下最近机场与距离复核
+  const rad = Math.PI / 180, ref = [30.574902, 104.058476];
+  const dist = ([lat, lon]) => 2 * 6371.0088 * Math.asin(Math.sqrt(
+    Math.sin((lat - ref[0]) * rad / 2) ** 2 +
+    Math.cos(ref[0] * rad) * Math.cos(lat * rad) * Math.sin((lon - ref[1]) * rad / 2) ** 2));
+  const near = airportRows.map((a) => [dist(a), a[2]]).sort((x, y) => x[0] - y[0]).slice(0, 3);
+  ok(near[0][1] === "成都双流机场" && near[0][0].toFixed(2) === "10.93" &&
+     near[1][1] === "成都天府机场" && near[1][0].toFixed(2) === "46.88" &&
+     near[2][1] === "重庆江北机场" && near[2][0].toFixed(2) === "267.18",
+    "机场距离与截图一致双流10.93天府46.88江北267.18km");
+}
+
 console.log(`\n${n} assertions passed`);
