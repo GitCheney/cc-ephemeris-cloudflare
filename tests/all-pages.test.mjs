@@ -143,6 +143,9 @@ for (const kw of ["ctl-time-input", "ctl-vert-auto", "ctl-cur-705", "ctl-filecfg
   ok(ctlHtml.includes(kw), `设备控制页含 ${kw}`);
 for (const kw of ["/api/v1/b4_gps", "/api/v1/b4_bds", "/api/v1/b4_glo", "/api/v1/b4_gal", "iConfigSwitchParmRequest", "iLureParmRequest", "auto_local_sw", "sharp_speed", "power_atten", "queryConfigParams", "writeCfgSection", "importConfigParams", "iNoFlyParmRequest", "No Fly Spot List", "fHeadMoveAngle", "iCircleMoveDir", "send701", "sync736Loop", "q736ShouldRun", "p786At", "start739Loop", "stop739Loop", "query739Payload", "iFreqInfoReq"])
   ok(ctlJs.includes(kw), `control.js 含 ${kw}`);
+ok(ctlJs.includes("freqEphCount") && ctlJs.includes("renderFreqList") && ctlJs.includes("is-eph-none") && ctlJs.includes("is-eph-low"), "设备类型星历数取 789 iSatNum 并按 0红/1-2黄/>=3绿着色");
+ok(readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-chip.is-eph-none"), "control.css 星历数颜色样式");
+ok(ctlJs.includes("renderAttenDelayMean") && ctlJs.includes("dataN") && ctlJs.includes("aFreqInfo") && ctlJs.includes("Object.assign({}, state.freq789"), "衰减/时延 600无数据频点取789合并均值与明细");
 const opticsCss = readFileSync(pub("/static/optics.css"), "utf8");
 ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::-webkit-scrollbar"),
   "侧边栏无滚动条");
