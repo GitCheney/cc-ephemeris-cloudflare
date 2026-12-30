@@ -1663,17 +1663,21 @@
     if (lon === null || lat === null || (lon === 0 && lat === 0)) { mapState.speed = null; return; }
     var now = Date.now();
     var last = mapState.track[mapState.track.length - 1];
+    if (last && Math.abs(last[0] - lon) < 1e-7 && Math.abs(last[1] - lat) < 1e-7) {
+      /* 位置未变化不算速度样本: renderStatus 另有 1 s 定时重渲染, 与 600
+         心跳交替调用本函数, 旧逻辑把同位置重渲染算成 v=0 并清零, 下一
+         真实样本再经 0.5 平滑只剩一半 (匀速 5 m/s 显示约 2.5 m/s) */
+      if (now - last[2] > 3000) { mapState.speed = 0; mapState.speedAt = now; } /* 静止显 0 */
+      return;
+    }
     if (last) {
+      /* 相邻两个不同模拟位置的距离/真实时间差, 直接作瞬时速度不平滑;
+         设备位置更新间隔大于心跳间隔时 dt 随之变大, 结果仍准确 */
       var dt = (now - last[2]) / 1000;
-      if (dt >= 0.5) { /* 相邻模拟位置距离/时间差推算速度, 不用上报固定速度 */
+      if (dt >= 0.3) {
         var v = haversineM(last[0], last[1], lon, lat) / dt;
-        mapState.speed = mapState.speed === null ? v : mapState.speed * 0.5 + v * 0.5;
-        if (v < 0.05) mapState.speed = 0;
+        mapState.speed = v < 0.05 ? 0 : v;
         mapState.speedAt = now;
-      }
-      if (Math.abs(last[0] - lon) < 1e-7 && Math.abs(last[1] - lat) < 1e-7) {
-        if (now - last[2] > 3000) mapState.speed = 0; /* 静止显 0 */
-        return;
       }
     }
     mapState.track.push([lon, lat, now]);
