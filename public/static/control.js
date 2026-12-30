@@ -46,7 +46,7 @@
     boundRecv: 9020, loginFrame: "", resendTimer: null, loginAt: 0,
     hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
     checked: {}, attenIn: {}, delayIn: {},
-    ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null,
+    ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null, activeTab: "common", q736Timer: null,
     autoLocal: null, devInfo: {}, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
   };
 
@@ -143,7 +143,82 @@
     renderFreqSwitches(); renderAttenDelay();
   }
 
-  /* 设备 SN/版本/授权: 600 sDevNum/sARMVer/sFPGAVer + 631->681 iAuthInfoA/F */
+  /* 设备 SN/版本/授权: 协议 600/681 均含 sDevNum/sARMVer/sFPGAVer, 授权仅 681 iAuthInfoA/F (631 查询) */
+  var devInfoTimer = null, devInfoTries = 0;
+  function pickField(obj, names) {
+    if (!obj || typeof obj !== "object") return undefined;
+    var keys = Object.keys(obj);
+    for (var i = 0; i < names.length; i++) {
+      for (var k = 0; k < keys.length; k++) {
+        if (keys[k].toLowerCase() === names[i].toLowerCase()) {
+          var v = obj[keys[k]];
+          if (v !== undefined && v !== null && String(v).trim() !== "") return v;
+        }
+      }
+    }
+    // 嵌套一层 (data/result 等) 也找
+    for (var j = 0; j < keys.length; j++) {
+      var sub = obj[keys[j]];
+      if (sub && typeof sub === "object" && !Array.isArray(sub)) {
+        var r = pickField(sub, names);
+        if (r !== undefined) return r;
+      }
+    }
+    return undefined;
+  }
+  function salvageDevInfo(body) {
+    var out = {};
+    [["sn", "sDevNum"], ["arm", "sARMVer"], ["fpga", "sFPGAVer"]].forEach(function (p) {
+      var m = new RegExp('["\']?' + p[1] + '["\']?\\s*:\\s*"([^"]*)"', "i").exec(body || "");
+      if (m && m[1].trim()) out[p[0]] = m[1].trim();
+    });
+    [["authA", "iAuthInfoA"], ["authF", "iAuthInfoF"]].forEach(function (p) {
+      var m = new RegExp('["\']?' + p[1] + '["\']?\\s*:\\s*"?(-?\\d+)"?', "i").exec(body || "");
+      if (m) out[p[0]] = Number(m[1]);
+    });
+    return out;
+  }
+  function applyDevInfo(obj, body) {
+    var d = state.devInfo;
+    var sn = pickField(obj, ["sDevNum", "sDevNo", "sSN", "sn"]);
+    var arm = pickField(obj, ["sARMVer", "sArmVer", "armVer"]);
+    var fpga = pickField(obj, ["sFPGAVer", "sFpgaVer", "fpgaVer"]);
+    var aA = pickField(obj, ["iAuthInfoA", "authInfoA"]);
+    var aF = pickField(obj, ["iAuthInfoF", "authInfoF"]);
+    if (sn !== undefined) d.sn = String(sn).trim();
+    if (arm !== undefined) d.arm = String(arm).trim();
+    if (fpga !== undefined) d.fpga = String(fpga).trim();
+    if (aA !== undefined && Number.isFinite(Number(aA))) d.authA = Number(aA);
+    if (aF !== undefined && Number.isFinite(Number(aF))) d.authF = Number(aF);
+    var s = salvageDevInfo(body);
+    if (!d.sn && s.sn) d.sn = s.sn;
+    if (!d.arm && s.arm) d.arm = s.arm;
+    if (!d.fpga && s.fpga) d.fpga = s.fpga;
+    if (d.authA === undefined && s.authA !== undefined) d.authA = s.authA;
+    if (d.authF === undefined && s.authF !== undefined) d.authF = s.authF;
+    renderDevInfo();
+    if (d.authA !== undefined && d.authF !== undefined && devInfoTimer) {
+      clearInterval(devInfoTimer); devInfoTimer = null;
+    }
+  }
+  function queryDevInfo() {
+    devInfoTries = 0;
+    if (devInfoTimer) clearInterval(devInfoTimer);
+    var once = function () {
+      if (!state.ready) { clearInterval(devInfoTimer); devInfoTimer = null; return; }
+      if (state.devInfo.authA !== undefined && state.devInfo.authF !== undefined) {
+        clearInterval(devInfoTimer); devInfoTimer = null; return;
+      }
+      devInfoTries++;
+      send("631", { sSysVer: "SYSVER" });
+      if (devInfoTries >= 6) {
+        clearInterval(devInfoTimer); devInfoTimer = null;
+        log("err", "631 查询无 681 反馈，SN/版本/授权未回填");
+      }
+    };
+    setTimeout(once, 400);
+    devInfoTimer = setInterval(once, 3000); // 登录未生效/丢包时重试, 收到授权即停
+  }
   function renderDevInfo() {
     var d = state.devInfo || {};
     var auth = function (v) { return v === 1 ? "已授权" : v === 0 ? "未授权" : "—"; };
@@ -210,6 +285,7 @@
     } else if (ws) { try { ws.close(); } catch (e) { /* 忽略 */ } }
     state.ws = null; state.ready = false; state.connecting = false;
     state.hb = null; state.synced = false; state.freq789 = {}; state.devInfo = {}; renderDevInfo();
+    if (devInfoTimer) { clearInterval(devInfoTimer); devInfoTimer = null; }
     $("ctl-login-state").textContent = "未登录";
     renderStatus(); setConnUi();
   }
@@ -263,7 +339,7 @@
         saveCfg(); renderStatus(); setConnUi();
         startVertLoop(); // 垂直速度循环默认开启
         state.devInfo = {}; renderDevInfo();
-        setTimeout(function () { if (state.ready) send("631", { sSysVer: "SYSVER" }); }, 400); // 查授权 681
+        queryDevInfo(); // 631 查 SN/版本/授权 681, 无反馈自动重试
         setTimeout(function () { queryConfigParams(); }, 800); // 连接成功后主动查一次 737 配置文件参数
       } else if (msg.type.indexOf("search") === 0) {
         handleSearchMsg(msg);
@@ -778,29 +854,23 @@
     var parsed = parseFrame(frame);
     if (!parsed) { log("rx", frame); return; }
     if (parsed.code === "600") {
-      state.hb = parsed.json || salvage600(parsed.body); state.hbAt = Date.now();
-      if (state.hb.sDevNum) state.devInfo.sn = String(state.hb.sDevNum);
-      if (state.hb.sARMVer) state.devInfo.arm = String(state.hb.sARMVer);
-      if (state.hb.sFPGAVer) state.devInfo.fpga = String(state.hb.sFPGAVer);
-      renderDevInfo();
+      // JSON 能解析但字段不全时也宽松捞一遍合并, 不只二选一
+      state.hb = Object.assign(salvage600(parsed.body), parsed.json || {}); state.hbAt = Date.now();
+      applyDevInfo(state.hb, parsed.body);
       if (!state.synced) { state.synced = true; syncFromHb(); log("sys", "600 心跳已同步"); }
       renderStatus(); setConnUiLight();
       return;
     }
-    log("rx", frame);
+    if (parsed.code !== "786") log("rx", frame); // 786 持续查询回包只回填状态, 不刷日志
     var j = parsed.json;
     if (!j) return;
-    if (typeof j.iState === "number") {
+    if (typeof j.iState === "number" && parsed.code !== "786") {
       log(j.iState === 1 ? "sys" : "err", parsed.code + " 反馈 iState=" + j.iState +
         (j.iState === 1 ? "（成功）" : j.iState === 0 ? "（失败）" : "（不支持）"));
     }
+    applyDevInfo(j, parsed.body); // 任意反馈帧带 SN/版本/授权都回填 (681/682 等)
     if (parsed.code === "681") {
-      if (j.sDevNum) state.devInfo.sn = String(j.sDevNum);
-      if (j.sARMVer) state.devInfo.arm = String(j.sARMVer);
-      if (j.sFPGAVer) state.devInfo.fpga = String(j.sFPGAVer);
-      if (typeof j.iAuthInfoA === "number") state.devInfo.authA = j.iAuthInfoA;
-      if (typeof j.iAuthInfoF === "number") state.devInfo.authF = j.iAuthInfoF;
-      renderDevInfo(); log("sys", "681 系统版本/授权已回填");
+      log("sys", "681 系统版本/授权已回填");
     } else if (parsed.code === "682") {
       if (j.sIP) $("ctl-net-ip").value = j.sIP;
       if (j.sMASK) $("ctl-net-mask").value = j.sMASK;
@@ -1087,6 +1157,8 @@
       document.querySelectorAll("[data-tabpage]").forEach(function (page) {
         page.hidden = page.dataset.tabpage !== btn.dataset.tab;
       });
+      state.activeTab = btn.dataset.tab;
+      sync736Loop(); // 切离便携页自动停查, 切回恢复
       if (btn.dataset.tab === "map") drawMap();
     });
   });
@@ -1376,7 +1448,8 @@
   });
   $("ctl-filecfg-check").addEventListener("change", function(){
     if(!send("702",{Config:"[file_cfg_sw = "+(this.checked?1:0)+"]"})) { this.checked=!this.checked; return; }
-    scheduleConfigQuery(); // 发送后复查真实状态
+    if (!this.checked) { state.fileCfg = false; sync736Loop(); } // 关闭使能立即停查 736
+    scheduleConfigQuery(); // 发送后复查真实状态, 开启后由 787 确认恢复查询
   });
   $("ctl-pos-input").addEventListener("change", function(){
     if(!this.checked) renderStatus();
@@ -1479,6 +1552,34 @@
     if (state.ready) send("736", { iDevRunRequest: 1, iDevEmitRequest: 1, iDevRcvRequest: 1,
       iDevWarnRequest: 1, iDevModeRequest: 1, iDevPowerGearRequest: 1, iDevSpeedGearRequest: 1 });
   }
+  /* 736 持续查询 (1 s): 复选默认勾选; 仅便携页签 + 已连接 +
+   * 配置文件使能开启 (787 真实状态) 时查询, 任一不满足自动停,
+   * 条件恢复自动续查。周期帧走 sendRawFrame 不刷发送日志。 */
+  function q736ShouldRun() {
+    var box = $("ctl-736-auto");
+    return !!(box && box.checked && state.activeTab === "portable" &&
+      state.ready && state.fileCfg === true);
+  }
+  function sync736Loop() {
+    if (!q736ShouldRun()) {
+      if (state.q736Timer) { clearInterval(state.q736Timer); state.q736Timer = null; }
+      return;
+    }
+    if (state.q736Timer) return;
+    var tick = function () {
+      if (!q736ShouldRun()) { sync736Loop(); return; }
+      sendRawFrame(buildFrame("736", { iDevRunRequest: 1, iDevEmitRequest: 1,
+        iDevRcvRequest: 1, iDevWarnRequest: 1, iDevModeRequest: 1,
+        iDevPowerGearRequest: 1, iDevSpeedGearRequest: 1 }));
+    };
+    tick();
+    state.q736Timer = setInterval(tick, 1000);
+    log("sys", "736 持续查询已开启（1 s）");
+  }
+  $("ctl-736-auto").addEventListener("change", function () {
+    sync736Loop();
+    log("sys", this.checked ? "736 持续查询已开启（便携页+配置文件使能时查询）" : "736 持续查询已停止");
+  });
   function queryConfigParams(manual) {
     if (!state.ready) { if (manual) log("err", "未连接，未查询配置"); return; }
     send("737", { iLureParmRequest: 1 }); // 速度/功率/圆周档位参数
@@ -1500,6 +1601,7 @@
     var sel = $("ctl-file-cfg"); if (sel) sel.value = on ? "1" : "0";
     var bar = $("ctl-lockbar"); if (bar) bar.hidden = on; // 已开启不再显示锁定提示
     log("sys", "配置文件使能真实状态：" + (on ? "开" : "关") + "（787）");
+    sync736Loop(); // 使能开启恢复持续查询, 关闭自动停查
   }
   function applyAutoLocal(v) {
     var on = cfgBool(v);
@@ -1780,6 +1882,7 @@
   function stopLoops() {
     stopEphLoad(true);
     if (state.configQueryTimer) { clearTimeout(state.configQueryTimer); state.configQueryTimer = null; }
+    if (state.q736Timer) { clearInterval(state.q736Timer); state.q736Timer = null; }
     if (typeof stopVert === "function") stopVert();
     ["ctl-syncloc-check", "ctl-ephload-check", "ctl-filecfg-check"].forEach(function (id) {
       var el = $(id); if (el) el.checked = false;
