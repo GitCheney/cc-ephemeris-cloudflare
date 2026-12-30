@@ -255,3 +255,12 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .ctl-config-switch select{min-width:88px}
 .ctl-config-switch .btn{min-width:88px}
 @media (max-width:1180px){.ctl-config-grid{grid-template-columns:minmax(0,1fr)}}
+/* 配置面板重排: 功率独占一行, 速度与坠机下一行并排 */
+.ctl-config-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.ctl-config-grid>fieldset:first-child{grid-column:1/-1}
+.ctl-config-table{table-layout:auto;width:100%;font-size:12.5px}
+.ctl-config-table th,.ctl-config-table td{white-space:normal;overflow-wrap:anywhere;padding:3px 4px}
+.ctl-config-table input{width:100%;max-width:110px;min-width:0;box-sizing:border-box}
+.ctl-config-kv{grid-template-columns:minmax(0,1fr) 76px 48px}
+.ctl-config-kv input{width:76px}
+@media (max-width:760px){.ctl-config-grid{grid-template-columns:minmax(0,1fr)}.ctl-config-table{font-size:11.5px}.ctl-config-table th,.ctl-config-table td{padding:2px}}
