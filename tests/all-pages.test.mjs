@@ -178,9 +178,9 @@ ok(ctlHtml.includes('id="ctl-map-source"') && ctlHtml.includes('id="ctl-map-foll
   ctlJs.includes("MAP_SOURCES") && ctlJs.includes("webrd0") && ctlJs.includes("tile.openstreetmap.org") &&
   ctlJs.includes("wgsToGcj") && ctlJs.includes("gcjToWgs") && ctlJs.includes("recordTrack") &&
   ctlJs.includes("mapState.track.length > 2000") && ctlJs.includes("dbFixLon") && ctlJs.includes("dbSimuLon") &&
-  ctlJs.includes("haversineM") && ctlJs.includes("simuSpeedText") && ctlJs.includes('" m/s ("') && ctlJs.includes("mapState.speed * 3.6") && ctlJs.includes('" km/h)"') && !ctlJs.includes("\u8f93\u5165\u4f4d\u7f6e") && ctlJs.includes("arc(xy[0], xy[1], 4.5") &&
+  ctlJs.includes("haversineM") && ctlJs.includes("simuSpeedText") && ctlJs.includes('" m/s ("') && ctlJs.includes("mapState.speed * 3.6") && ctlJs.includes('" km/h)"') && ctlJs.includes('points.push(["\u8f93\u5165\u4f4d\u7f6e", numOf("ctl-lon"), numOf("ctl-lat"), "#0969da"])') && ctlJs.includes("posInputEl.checked") && ctlJs.includes("arc(xy[0], xy[1], 6,") &&
   ctlJs.includes("已回填 601 输入"),
-  "位置地图免费瓦片高德OSM-CARTO双标记轨迹限长点击回填601模拟速度经纬推算双单位m/s与km/h");
+  "位置地图免费瓦片高德OSM-CARTO双标记轨迹限长点击回填601模拟速度经纬推算双单位m/s与km/h输入位置标记仅勾选输入时显示");
 const opticsCss = readFileSync(pub("/static/optics.css"), "utf8");
 ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::-webkit-scrollbar"),
   "侧边栏无滚动条");
