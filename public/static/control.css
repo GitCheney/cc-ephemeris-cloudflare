@@ -236,3 +236,22 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .ctl-config-nofly{display:block;font-size:12.5px}
 .ctl-config-nofly textarea{display:block;width:100%;box-sizing:border-box;margin-top:4px;font-family:monospace}
 @media (max-width:1180px){.ctl-config-grid{grid-template-columns:1fr}}
+
+/* 便携修复: 打开配置按钮/罗盘可操作/配置面板不超屏 */
+.ctl-port-freq-row .ctl-open-config{flex:0 0 auto;white-space:nowrap;padding:0 10px}
+.ctl-compass{cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.ctl-compass::before{content:"";position:absolute;left:50%;top:calc(50% - 62px);width:3px;height:62px;border-radius:2px;background:#2563eb;transform-origin:50% 100%;transform:translateX(-50%) rotate(var(--deg,0deg))}
+.ctl-compass:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.ctl-config-tool{max-width:100%;box-sizing:border-box;overflow:hidden}
+.ctl-config-grid{grid-template-columns:minmax(0,1.65fr) minmax(0,.7fr) minmax(0,.85fr)}
+.ctl-config-table{font-size:11.5px}
+.ctl-config-table th,.ctl-config-table td{padding:2px 2px}
+.ctl-config-table input{width:46px;min-width:0;box-sizing:border-box}
+.ctl-config-kv{grid-template-columns:minmax(0,1fr) 54px 36px;gap:5px}
+.ctl-config-kv input{width:54px;min-width:0;box-sizing:border-box}
+.ctl-config-kv span{white-space:normal}
+.ctl-config-top{gap:6px}
+.ctl-config-top .btn,.ctl-config-top .btn-ghost{padding:0 9px;white-space:nowrap}
+.ctl-config-switch select{min-width:88px}
+.ctl-config-switch .btn{min-width:88px}
+@media (max-width:1180px){.ctl-config-grid{grid-template-columns:minmax(0,1fr)}}

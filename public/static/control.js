@@ -797,14 +797,6 @@
       st786("ctl-p-warn", warn[j.iDevWarnRequest] || hbRaw(j, "iDevWarnRequest"));
       st786("ctl-p-mode", mode[j.iDevModeRequest] || hbRaw(j, "iDevModeRequest"));
       applyGearSelection(j.iDevSpeedGearRequest, j.iDevPowerGearRequest);
-      renderKv($("ctl-786-info"), [
-        ["运行状态", run[j.iDevRunRequest] || hbRaw(j, "iDevRunRequest")],
-        ["发射状态", emit[j.iDevEmitRequest] || hbRaw(j, "iDevEmitRequest")],
-        ["接收状态", rcv[j.iDevRcvRequest] || hbRaw(j, "iDevRcvRequest")],
-        ["告警状态", warn[j.iDevWarnRequest] || hbRaw(j, "iDevWarnRequest")],
-        ["工作模式", mode[j.iDevModeRequest] || hbRaw(j, "iDevModeRequest")],
-        ["功率/速度档位", hbRaw(j, "iDevPowerGearRequest") + " / " + hbRaw(j, "iDevSpeedGearRequest")],
-      ]);
     } else if (parsed.code === "787") {
       applyConfig787(j);
       var pairs = Object.keys(j).filter(function (k) { return k !== "sDevNum" && k !== "iState"; })
@@ -1294,8 +1286,8 @@
     return targets.length>0 && targets.every(function(x){return on[x];});
   }
   function renderEmitButtons(on, avail){
-    document.querySelectorAll("[data-preset]").forEach(function(btn){
-      btn.classList.toggle("is-emitting", presetOn(btn.dataset.preset, on, avail));
+    document.querySelectorAll("[data-preset],[data-portable-preset]").forEach(function(btn){
+      btn.classList.toggle("is-emitting", presetOn(btn.dataset.preset||btn.dataset.portablePreset, on, avail));
     });
     var any=$("ctl-preset-any");
     if (any) any.classList.toggle("is-emitting", presetOn("any", on, avail));
@@ -1319,6 +1311,23 @@
       });
       renderFreqSwitches();
       send("602",payload,"确认按预设频点发射（602）？开启："+names.join("、"));
+    });
+  });
+  /* 便携发射频点走 625: 全频点 iSwitchEmit, 分组 iSwitchEmitAsType 位图 */
+  document.querySelectorAll("[data-portable-preset]").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var kind=btn.dataset.portablePreset, avail=availableBits(state.hb), on=onBits(state.hb);
+      if (presetOn(kind,on,avail)) { /* 已开启再按=关闭625, 不确认 */
+        if (kind==="all") send("625",{iSwitchEmit:0});
+        else send("625",{iSwitchEmitAsType:0});
+        return;
+      }
+      if (kind==="all") { send("625",{iSwitchEmit:1},"确认全频点开启便携发射（625 iSwitchEmit=1）？须已先选功能且 file_cfg_sw=1。"); return; }
+      var list=PRESETS[kind]||[], bits=0, names=[];
+      FREQS.forEach(function(f,i){
+        if (list.indexOf(f[1])>=0 && (!avail||avail[f[1]])) { bits|=(1<<i); names.push(f[0]); }
+      });
+      send("625",{iSwitchEmitAsType:bits>>>0},"确认按频点开启便携发射（625 位图）？开启："+names.join("、"));
     });
   });
   $("ctl-preset-any").addEventListener("click", function(){
@@ -1369,13 +1378,14 @@
   $("ctl-open-config-tool").addEventListener("click", function(){
     var panel=$("ctl-config-tool"), open=panel.hidden;
     panel.hidden=!open; this.setAttribute("aria-expanded",open?"true":"false");
-    this.textContent=open?"收起配置参数工具":"打开配置参数工具";
+    this.textContent=open?"收起配置":"打开配置";
     if(open) queryConfigParams(true);
   });
   document.querySelectorAll("[data-lure]").forEach(function(btn){
     btn.addEventListener("click", function(){
       document.querySelectorAll("[data-lure]").forEach(function(b){b.classList.toggle("is-active",b===btn);});
       $("ctl-lure-ctrl").value=btn.dataset.lure;
+      $("ctl-expel").classList.remove("is-active");
       $("ctl-p-mode").textContent=btn.textContent;
       send("625",{iSwitchLureCtrl:Number(btn.dataset.lure)});
     });
@@ -1390,16 +1400,49 @@
     });
   });
   function renderCompass(){
-    var v=Number($("ctl-portable-heading").value)||0;
+    var v=((Number($("ctl-heading-ctrl").value)||0)%360+360)%360;
     var dirs=["正北","东北","正东","东南","正南","西南","正西","西北"];
-    var name=dirs[Math.round(((v%360)+360)%360/45)%8];
-    $("ctl-compass-val").textContent=v+"°";
-    $("ctl-compass-cap").textContent=v+"° "+name+"方向";
-    $("ctl-p-heading").textContent=v+"°";
-    $("ctl-p-expel").textContent=($("ctl-heading-ctrl").value||0)+"°";
+    var name=dirs[Math.round(v/45)%8];
+    $("ctl-compass-val").textContent=Math.round(v)+"°";
+    $("ctl-compass-cap").textContent=Math.round(v)+"° "+name+"方向";
+    $("ctl-compass").style.setProperty("--deg",v+"deg");
+    $("ctl-compass").setAttribute("aria-valuenow",Math.round(v));
+    $("ctl-p-heading").textContent=($("ctl-portable-heading").value||0)+"°";
+    $("ctl-p-expel").textContent=Math.round(v)+"°";
   }
   $("ctl-portable-heading").addEventListener("input",renderCompass);
   $("ctl-heading-ctrl").addEventListener("input",renderCompass);
+  /* 罗盘点击/拖动设置驱离方向, 同步输入框 */
+  (function(){
+    var el=$("ctl-compass"), dragging=false;
+    function setFromEvent(e){
+      var r=el.getBoundingClientRect();
+      var dx=e.clientX-(r.left+r.width/2), dy=e.clientY-(r.top+r.height/2);
+      if (!dx && !dy) return;
+      var deg=Math.round((Math.atan2(dx,-dy)*180/Math.PI+360)%360);
+      $("ctl-heading-ctrl").value=deg; renderCompass();
+    }
+    el.addEventListener("pointerdown",function(e){dragging=true;el.setPointerCapture(e.pointerId);setFromEvent(e);});
+    el.addEventListener("pointermove",function(e){if(dragging)setFromEvent(e);});
+    el.addEventListener("pointerup",function(){dragging=false;});
+    el.addEventListener("pointercancel",function(){dragging=false;});
+    el.addEventListener("keydown",function(e){
+      var v=Number($("ctl-heading-ctrl").value)||0;
+      if(e.key==="ArrowRight"||e.key==="ArrowUp")v+=5;
+      else if(e.key==="ArrowLeft"||e.key==="ArrowDown")v-=5; else return;
+      e.preventDefault(); $("ctl-heading-ctrl").value=((v%360)+360)%360; renderCompass();
+    });
+  })();
+  /* 定向驱离: 625 航向诱导 (设备朝向+驱离方向), 与诱骗模式互斥 */
+  $("ctl-expel").addEventListener("click", function(){
+    var heading=Number($("ctl-portable-heading").value), dir=Number($("ctl-heading-ctrl").value);
+    if(!Number.isFinite(heading)||!Number.isFinite(dir)){log("err","未发送 625：设备朝向/驱离方向须为数字");return;}
+    if(send("625",{iDeviceHeading:Math.round(heading),iSwitchHeadingCtrl:Math.round(dir)})){
+      document.querySelectorAll("[data-lure]").forEach(function(b){b.classList.remove("is-active");});
+      this.classList.add("is-active");
+      log("sys","定向驱离已下发（625 驱离方向 "+Math.round(dir)+"°），开发射用发射频点按钮");
+    }
+  });
   renderCompass();
 
 
@@ -1531,7 +1574,7 @@
   $("cfgtool-back").addEventListener("click", function () {
     $("ctl-config-tool").hidden = true;
     var btn = $("ctl-open-config-tool");
-    btn.setAttribute("aria-expanded", "false"); btn.textContent = "打开配置参数工具";
+    btn.setAttribute("aria-expanded", "false"); btn.textContent = "打开配置";
   });
   $("cfgtool-query").addEventListener("click", function () { queryConfigParams(true); });
   $("cfgtool-switch-query").addEventListener("click", function () { queryConfigParams(true); });
