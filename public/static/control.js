@@ -43,7 +43,7 @@
 
   var state = {
     ws: null, ready: false, connecting: false, host: "", localIp: "",
-    boundRecv: 9098, loginFrame: "", resendTimer: null, loginAt: 0,
+    boundRecv: 9020, loginFrame: "", resendTimer: null, loginAt: 0,
     hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
     checked: {}, checked628: {}, attenIn: {}, delayIn: {},
   };
@@ -137,7 +137,7 @@
     var cfg = loadCfg();
     cfg.host = $("ctl-host").value.trim();
     cfg.port = $("ctl-port").value.trim() || "9099";
-    cfg.recvPort = $("ctl-recv-port").value.trim() || "9098";
+    cfg.recvPort = $("ctl-recv-port").value.trim() || "9020";
     cfg.bridgePort = $("ctl-bridge-port").value.trim() || "8765";
     cfg.selectedLocalIp = $("ctl-local-ip").value;
     try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { /* 忽略 */ }
@@ -146,7 +146,7 @@
     var cfg = loadCfg();
     if (cfg.host) $("ctl-host").value = cfg.host;
     if (cfg.port) $("ctl-port").value = cfg.port;
-    if (cfg.recvPort) $("ctl-recv-port").value = cfg.recvPort;
+    if (cfg.recvPort) $("ctl-recv-port").value = String(cfg.recvPort) === "9098" ? "9020" : cfg.recvPort;
     if (cfg.bridgePort) $("ctl-bridge-port").value = cfg.bridgePort;
   })();
   function applyLocalIps(msg) {
@@ -205,7 +205,7 @@
       ws.send(JSON.stringify({
         type: "connect", host: host,
         port: Number($("ctl-port").value) || 9099,
-        recvPort: Number($("ctl-recv-port").value) || 9098,
+        recvPort: Number($("ctl-recv-port").value) || 9020,
         localIp: $("ctl-local-ip").value,
       }));
     };
@@ -218,7 +218,7 @@
         applyLocalIps(msg);
         state.ready = true; state.connecting = false;
         state.localIp = String(msg.localIp || $("ctl-local-ip").value || "");
-        state.boundRecv = Number(msg.recvPort) || Number($("ctl-recv-port").value) || 9098;
+        state.boundRecv = Number(msg.recvPort) || Number($("ctl-recv-port").value) || 9020;
         if (state.boundRecv !== Number($("ctl-recv-port").value)) {
           $("ctl-recv-port").value = String(state.boundRecv);
           log("err", "接收端口改为 " + state.boundRecv);
@@ -236,6 +236,8 @@
         }, 15000);
         $("ctl-login-state").textContent = "已登录 " + state.localIp + ":" + state.boundRecv;
         saveCfg(); renderStatus(); setConnUi();
+      } else if (msg.type.indexOf("search") === 0) {
+        handleSearchMsg(msg);
       } else if (msg.type === "packet") {
         handlePacket(String(msg.frame || ""), String(msg.from || ""));
       } else if (msg.type === "error") {
@@ -260,6 +262,90 @@
   function stopResendKeepFrame() {
     if (state.resendTimer) { clearInterval(state.resendTimer); state.resendTimer = null; }
   }
+
+  /* ---------- 局域网搜索: 桥接广播 632, 收 682/681 ---------- */
+  var searchState = null;
+  function renderSearchResults() {
+    var box = $("ctl-search-results");
+    box.textContent = "";
+    if (!searchState) return;
+    if (!searchState.devices.length) {
+      box.textContent = searchState.done ? "未搜到设备" : "搜索中…";
+      return;
+    }
+    searchState.devices.forEach(function (d) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "btn-ghost ctl-search-dev";
+      b.textContent = d.ip + (d.sDevNum ? " · " + d.sDevNum : "");
+      b.addEventListener("click", function () {
+        $("ctl-host").value = d.ip; saveCfg();
+      });
+      box.appendChild(b);
+    });
+  }
+  function finishSearch() {
+    if (!searchState) return;
+    searchState.done = true;
+    var btn = $("ctl-search");
+    btn.disabled = false; btn.textContent = "搜索";
+    if (searchState.ws && searchState.ws !== state.ws) {
+      try { searchState.ws.close(); } catch (e) { /* 忽略 */ }
+    }
+    renderSearchResults();
+  }
+  function handleSearchMsg(msg) {
+    if (!searchState || String(msg.searchId) !== String(searchState.id)) return;
+    if (msg.type === "searchDevice" && msg.device && msg.device.ip) {
+      var ip = String(msg.device.ip);
+      if (!searchState.devices.some(function (d) { return d.ip === ip; })) {
+        searchState.devices.push({ ip: ip, sDevNum: msg.device.sDevNum || "" });
+        renderSearchResults();
+      }
+    } else if (msg.type === "searchDone") {
+      (msg.devices || []).forEach(function (d) {
+        if (d && d.ip && !searchState.devices.some(function (x) { return x.ip === String(d.ip); })) {
+          searchState.devices.push({ ip: String(d.ip), sDevNum: d.sDevNum || "" });
+        }
+      });
+      finishSearch();
+    } else if (msg.type === "searchError") {
+      log("err", "搜索：" + String(msg.message || "失败"));
+      finishSearch();
+    }
+  }
+  function startSearch() {
+    if (searchState && !searchState.done) return;
+    var id = "ctl-" + Date.now();
+    searchState = { id: id, devices: [], done: false, ws: null };
+    var btn = $("ctl-search");
+    btn.disabled = true; btn.textContent = "搜索中…";
+    renderSearchResults();
+    var payload = JSON.stringify({ type: "search", searchId: id, timeoutMs: 5000, localIp: $("ctl-local-ip").value });
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      searchState.ws = state.ws;
+      state.ws.send(payload);
+      return;
+    }
+    var ws = new WebSocket("ws://127.0.0.1:" + ($("ctl-bridge-port").value.trim() || "8765"));
+    searchState.ws = ws;
+    var opened = false;
+    var failTimer = setTimeout(function () { if (!opened) { try { ws.close(); } catch (e) { /* 忽略 */ } } }, 3500);
+    ws.onopen = function () { opened = true; clearTimeout(failTimer); ws.send(payload); };
+    ws.onmessage = function (ev) {
+      var msg;
+      try { msg = JSON.parse(String(ev.data)); } catch (e) { return; }
+      if (msg.type === "hello" || msg.type === "localIps" || msg.type === "localIpChanged") applyLocalIps(msg);
+      else if (msg.type.indexOf("search") === 0) handleSearchMsg(msg);
+    };
+    ws.onclose = function () {
+      clearTimeout(failTimer);
+      if (searchState && !searchState.done) {
+        if (!opened) log("err", "桥接连接失败");
+        finishSearch();
+      }
+    };
+  }
+  $("ctl-search").addEventListener("click", startSearch);
   $("ctl-connect").addEventListener("click", connect);
   $("ctl-disconnect").addEventListener("click", function () { disconnect(true); });
 
@@ -818,7 +904,7 @@
   $("ctl-737-lure").addEventListener("click", function () { send("737", { iLureParmRequest: 1 }); });
   $("ctl-737-nofly").addEventListener("click", function () { send("737", { iNoFlyParmRequest: 1 }); });
   $("ctl-737-config").addEventListener("click", function () { send("737", { iConfigSwitchParmRequest: 1 }); });
-  $("ctl-query-736").addEventListener("click", function () {
+  var q736 = $("ctl-query-736"); if (q736) q736.addEventListener("click", function () {
     send("736", { iDevRunRequest: 1, iDevEmitRequest: 1, iDevRcvRequest: 1, iDevWarnRequest: 1,
       iDevModeRequest: 1, iDevPowerGearRequest: 1, iDevSpeedGearRequest: 1 });
   });

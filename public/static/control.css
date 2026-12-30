@@ -201,3 +201,6 @@ button:disabled{opacity:.45;cursor:not-allowed}
 @media (max-width:640px){.ctl-status-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 
 .ctl-btn-red.is-emitting,.ctl-mode-btn.is-emitting{background:#16a34a;color:#fff;border-color:#16a34a}
+
+.ctl-search-results{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:var(--muted)}
+.ctl-search-dev{padding:2px 10px}
