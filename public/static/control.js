@@ -620,11 +620,56 @@
     }
     return FIRST4.indexOf(suffix) >= 0 ? hbNum(state.hb, "iSatNum" + suffix) : null;
   }
+  /* 详细频点 PRN: L1/B1I/G1/E1 四频点取 600 a<后缀>PRN,
+   * 其余频点取 789 aFreqInfo<后缀>.aPRN; 均为真实上报, 无数据显 —。 */
+  function freqPrnList(suffix) {
+    var norm = function (v) {
+      if (!Array.isArray(v)) return null;
+      return v.filter(function (x) { return x !== null && x !== "" && Number(x) !== 0; })
+        .map(function (x) { return String(x); });
+    };
+    var from600 = state.hb ? norm(state.hb["a" + suffix + "PRN"]) : null;
+    var info = state.freq789[suffix];
+    var from789 = info ? norm(info.aPRN) : null;
+    return FIRST4.indexOf(suffix) >= 0 ? (from600 || from789) : (from789 || from600);
+  }
+  function renderFreqPrn(avail) {
+    var grid = $("ctl-prn-grid");
+    if (!grid) return;
+    var shown = avail ? FREQS.filter(function (f) { return avail[f[1]]; }) : [];
+    var rows = shown.map(function (f) {
+      var prns = freqPrnList(f[1]);
+      return [f[0].replace("GPS-","").replace("BDS-","").replace("GLO-","").replace("GAL-",""),
+        prns && prns.length ? prns.join(",") : "—", prns ? prns.length : null];
+    });
+    var sig = JSON.stringify(rows);
+    if (state.prnSig === sig) return; /* 值不变不重渲染, 防每秒心跳闪烁 */
+    state.prnSig = sig;
+    grid.textContent = "";
+    if (!rows.length) {
+      var note = document.createElement("span");
+      note.className = "ctl-note"; note.textContent = "—";
+      grid.appendChild(note);
+      return;
+    }
+    rows.forEach(function (r) {
+      var cell = document.createElement("div");
+      cell.className = "ctl-prn-cell";
+      var name = document.createElement("b");
+      name.className = r[2] === null ? "" : r[2] === 0 ? "is-eph-none" : r[2] < 3 ? "is-eph-low" : "is-eph-ok";
+      name.textContent = r[0] + (r[2] === null ? "" : "(" + r[2] + ")");
+      var val = document.createElement("span");
+      val.textContent = r[1];
+      cell.appendChild(name); cell.appendChild(val);
+      grid.appendChild(cell);
+    });
+  }
   function renderFreqList() {
     var list = $("ctl-freq-list");
     if (!list) return;
     list.textContent = "";
     var avail = availableBits(state.hb), on = onBits(state.hb);
+    renderFreqPrn(avail);
     if (!avail) {
       var note = document.createElement("span");
       note.className = "ctl-note"; note.textContent = "—";
@@ -747,7 +792,7 @@
     setText("ctl-info-sync", !d||tsBit(d,3)===null?"—":tsBit(d,3)?"异常":"同步");
     setText("ctl-info-runtime", runSec===null?"—":String(Math.floor(runSec/3600)).padStart(2,"0")+":"+String(Math.floor(runSec%3600/60)).padStart(2,"0")+":"+String(runSec%60).padStart(2,"0"));
     setText("ctl-cur-init", fmtNum(hbNum(d,"fInitSpeedVal"))+" m/s");
-    setText("ctl-cur-init-head", fmtNum(hbNum(d,"fInitSpeedHead"))+"°");
+    setText("ctl-cur-init-head", hbNum(d,"fInitSpeedHead")===null?"—":fmtNum(hbNum(d,"fInitSpeedHead"))+"°");
     setText("ctl-cur-cir", fmtNum(hbNum(d,"fCirRadius"))+" m");
     setText("ctl-cur-cycle", fmtNum(hbNum(d,"fCirCycle"))+" s");
     renderAttenDelayMean(); // 600 四频点 + 789 其余频点合并均值, 计数为有数据频点数
@@ -772,8 +817,12 @@
     var sportCb = $("ctl-sport-check");
     if (sportCb && document.activeElement !== sportCb) sportCb.checked = hbNum(d, "iSportModeSw") === 1;
     setText("ctl-cur-acc", fmtNum(hbNum(d,"fAccSpeedVal"))+" m/s\u00b2");
-    setText("ctl-cur-acc-head", fmtNum(hbNum(d,"fAccSpeedHead"))+"\u00b0");
+    setText("ctl-cur-acc-head", hbNum(d,"fAccSpeedHead")===null?"—":fmtNum(hbNum(d,"fAccSpeedHead"))+"\u00b0");
     setText("ctl-cur-cir-dir", hbNum(d,"iCirRotDir")===null?"—":hbNum(d,"iCirRotDir")===1?"逆时针":"顺时针");
+    /* 新运动模式行状态: 初速度方向 (600 fInitSpeedHead) 与圆周方向
+     * (600 iCirRotDir) 真实回填, 无数据显 —, 不用下发值冒充 */
+    setText("ctl-cur-sport-angle", hbNum(d,"fInitSpeedHead")===null?"—":fmtNum(hbNum(d,"fInitSpeedHead"))+"\u00b0");
+    setText("ctl-cur-sport-dir", hbNum(d,"iCirRotDir")===null?"—":hbNum(d,"iCirRotDir")===1?"逆时针":"顺时针");
     var dm = $("ctl-decep-mode");
     if (dm && hbNum(d,"iDecepMode")!==null && document.activeElement !== dm) dm.value = String(hbNum(d,"iDecepMode"));
     /* 705 真实回填: 600 iEmitMode Bit7=自适应检测关闭发射(巡检), iTime 为检测时间 */
@@ -987,7 +1036,9 @@
     "iSatNumL1", "iSatNumB1I", "iSatNumG1", "iSatNumE1",
     "aL1PRN", "aB1IPRN", "aG1PRN", "aE1PRN",
     "fAttenL1", "fAttenB1I", "fAttenG1", "fAttenE1",
-    "fDelayL1", "fDelayB1I", "fDelayG1", "fDelayE1"];
+    "fDelayL1", "fDelayB1I", "fDelayG1", "fDelayE1",
+    "iSportModeSw", "fInitSpeedVal", "fInitSpeedHead",
+    "fAccSpeedVal", "fAccSpeedHead", "fCirRadius", "fCirCycle", "iCirRotDir"];
   function salvage600(body) {
     var out = {};
     HB_KEYS.forEach(function (key) {
@@ -1400,12 +1451,7 @@
       }
     }
     if (!send("704", payload)) return false;
-    if (on) {
-      $("ctl-cur-sport-angle").textContent = payload.fHeadMoveAngle !== undefined ?
-        payload.fHeadMoveAngle.toFixed(3) + "°" : "—";
-      $("ctl-cur-sport-dir").textContent = payload.iCircleMoveDir !== undefined ?
-        (payload.iCircleMoveDir === 1 ? "逆时针" : "顺时针") : "直线角度";
-    }
+    /* 状态位只显示 600 真实回填 (初速方向/圆周方向), 下发后不乐观覆盖 */
     return true;
   }
   $("ctl-704-apply").addEventListener("click", function () {
