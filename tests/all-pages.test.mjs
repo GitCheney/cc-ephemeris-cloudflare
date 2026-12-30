@@ -35,9 +35,9 @@ const ok = (cond, label) => { assert.ok(cond, label); console.log(`ok ${++n} - $
 const pages = [
   ["/", "总览"], ["/valid", "有效星历"], ["/skyplot", "星空图"],
   ["/map", "卫星地图"], ["/orbit", "三维地球"], ["/b4", "B4 协议"],
-  ["/api-docs", "API 接口"],
+  ["/control", "设备控制"], ["/api-docs", "API 接口"],
 ];
-const navHrefs = ["/", "/valid", "/skyplot", "/map", "/orbit", "/b4", "/api-docs"];
+const navHrefs = ["/", "/valid", "/skyplot", "/map", "/orbit", "/b4", "/control", "/api-docs"];
 
 for (const [path, name] of pages) {
   const res = await get(path);
@@ -108,5 +108,47 @@ ok(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").includes('
 // 后台 API 接口页: 未登录跳转 (登录后内容见 sources.test.mjs)
 res = await get("/admin/apis");
 ok(res.status === 303 && res.headers.get("location") === "/admin/login", "未登录 /admin/apis 303 跳登录");
+
+// 设备控制页: 顶部状态条/左栏/右页签/桥接客户端/SEO
+res = await get("/control");
+const ctlHtml = await res.text();
+ok(res.status === 200, "/control 200");
+for (const kw of ["设备控制", "系统状态", "发射模式", "设备频点", "发射控制",
+  "功率衰减", "通道时延", "连接与设备管理", "常用参数", "定向驱离", "区域拒止",
+  "圆周运动", "定点诱骗", "便携式诱骗控制", "位置地图", "未实现"])
+  ok(ctlHtml.includes(kw), `设备控制页含 ${kw}`);
+ok(ctlHtml.includes('aria-current="page"') && ctlHtml.includes('href="/control"'), "设备控制页导航高亮当前页");
+ok(ctlHtml.includes('rel="canonical" href="https://eph.bot-chat.eu.org/control"'), "设备控制页 canonical");
+ok(ctlHtml.includes('property="og:title"') && ctlHtml.includes('name="description"'), "设备控制页 description/OG");
+ok((ctlHtml.match(/data-need-conn[^>]*disabled/g) || []).length >= 20, "设备控制页未连接控件默认禁用");
+ok(readFileSync(pub("/sitemap.xml"), "utf8").includes("https://eph.bot-chat.eu.org/control"),
+  "sitemap 含 /control");
+ok(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").includes('"/control"'),
+  "wrangler.toml run_worker_first 含 /control");
+const ctlJs = readFileSync(pub("/static/control.js"), "utf8");
+for (const kw of ["ws://127.0.0.1:", '"619"', "15000", "window.confirm",
+  '"602"', '"603"', '"604"', '"625"', '"702"', "iSwitchEmitAsType",
+  "iFreqSignalEn", "sTsSyncSta", "iDevType", "data-need-conn"])
+  ok(ctlJs.includes(kw), `control.js 含 ${kw}`);
+ok(existsSync(pub("/static/control.css")), "control.css 存在");
+ok(readFileSync(pub("/static/control.css"), "utf8").includes("@media (max-width: 1180px)"),
+  "control.css 窄屏单列断点");
+
+// 后台 B4 开关隐藏: /control 与 /b4 一并 404, 侧边栏入口整组剥离; 恢复后回来
+env.DB.db.prepare("INSERT OR REPLACE INTO state VALUES('b4_page_visible', '0')").run();
+res = await get("/control");
+ok(res.status === 404, "B4 开关隐藏后 /control 404");
+res = await get("/b4");
+ok(res.status === 404, "B4 开关隐藏后 /b4 404");
+res = await get("/");
+const homeHidden = await res.text();
+ok(!homeHidden.includes("data-b4-nav") && !homeHidden.includes('href="/control"') &&
+  !homeHidden.includes('href="/b4"') && homeHidden.includes("三维地球"),
+  "B4 开关隐藏后首页无 B4/设备控制入口且其余导航完好");
+env.DB.db.prepare("DELETE FROM state WHERE key='b4_page_visible'").run();
+res = await get("/control");
+ok(res.status === 200 && (await res.text()).includes('href="/control"'), "B4 开关恢复后 /control 200");
+res = await get("/");
+ok((await res.text()).includes('href="/control"'), "B4 开关恢复后首页含设备控制入口");
 
 console.log(`\n${n} assertions passed`);
