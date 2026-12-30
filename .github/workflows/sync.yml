@@ -6,10 +6,12 @@ on:
   schedule:
     # 每 15 分钟同步, 刻钟对齐。实际节奏由 Worker Cron 在
     # 刻钟后 1 分钟起查源文件 ETag 后触发 (变化即同步,
-    # 刻钟后 7 分钟强制同步); 本 schedule 在刻钟后 2 分钟
-    # 备份触发, 防 Worker Cron 失效, schedule 本身可能
-    # 延迟或丢弃。重复触发由 concurrency 串行保护。
-    - cron: "2,17,32,47 * * * *"
+    # 刻钟后 7 分钟强制同步, 8..14 分钟补触发); 本 schedule
+    # 在刻钟后 9 分钟备份触发, 防 Worker Cron 整体失效,
+    # schedule 本身可能延迟或丢弃。本窗口已有新快照时下方
+    # guard 步骤自动跳过, 不与 Worker 重复同步; 手动触发
+    # (workflow_dispatch) 不跳过。
+    - cron: "9,24,39,54 * * * *"
   workflow_dispatch: {}
 
 permissions:
@@ -24,10 +26,40 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # 备份 schedule 防重复: 本刻钟窗口内已有新快照落地
+      # (Worker 已触发同步成功) 时跳过整轮; 查询失败不跳过。
+      - name: Skip if snapshot already fresh this quarter
+        id: guard
+        if: github.event_name == 'schedule'
+        run: |
+          python3 - <<'EOF'
+          import json, os, time, urllib.request
+          skip = "false"
+          try:
+              req = urllib.request.Request(
+                  "https://eph.bot-chat.eu.org/api/v1/sync/status",
+                  headers={"user-agent": "cc-ephemeris-actions-guard"})
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  data = json.load(resp)
+              generated = data.get("snapshot_age_seconds")
+              if generated is not None:
+                  generated_at = time.time() - float(generated)
+                  window_start = int(time.time()) // 900 * 900
+                  if generated_at >= window_start:
+                      skip = "true"
+          except Exception as exc:
+              print(f"guard check failed, not skipping: {exc}")
+          print(f"skip={skip}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"skip={skip}\n")
+          EOF
+
       - name: Checkout public glue repo
+        if: steps.guard.outputs.skip != 'true'
         uses: actions/checkout@v4
 
       - name: Checkout private ephemeris source
+        if: steps.guard.outputs.skip != 'true'
         uses: actions/checkout@v4
         with:
           repository: GitCheney/broadcast-ephemeris-service
@@ -35,15 +67,18 @@ jobs:
           path: private-src-repo
 
       - name: Setup Python
+        if: steps.guard.outputs.skip != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Install dependencies
+        if: steps.guard.outputs.skip != 'true'
         # export_snapshot 只用标准库 + 私有包；私有包依赖见其 requirements
         run: pip install -r private-src-repo/requirements.txt
 
       - name: Sync BKG and upload snapshot to KV
+        if: steps.guard.outputs.skip != 'true'
         env:
           EPH_SRC: private-src-repo/src
           EPH_DB_PATH: ${{ runner.temp }}/ephemeris.db
