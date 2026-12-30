@@ -47,6 +47,7 @@
     hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
     checked: {}, attenIn: {}, delayIn: {},
     ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null, activeTab: "common", q736Timer: null,
+    q739Timer: null, q739Delay: null,
     autoLocal: null, devInfo: {}, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
   };
 
@@ -341,6 +342,7 @@
         state.devInfo = {}; renderDevInfo();
         queryDevInfo(); // 631 查 SN/版本/授权 681, 无反馈自动重试
         setTimeout(function () { queryConfigParams(); }, 800); // 连接成功后主动查一次 737 配置文件参数
+        start739Loop(); // 连接后循环查 739 剩余频点信息 (5 s)
       } else if (msg.type.indexOf("search") === 0) {
         handleSearchMsg(msg);
       } else if (msg.type === "packet") {
@@ -861,10 +863,10 @@
       renderStatus(); setConnUiLight();
       return;
     }
-    if (parsed.code !== "786") log("rx", frame); // 786 持续查询回包只回填状态, 不刷日志
+    if (parsed.code !== "786" && parsed.code !== "789") log("rx", frame); // 786/789 周期查询回包只回填, 不刷日志
     var j = parsed.json;
     if (!j) return;
-    if (typeof j.iState === "number" && parsed.code !== "786") {
+    if (typeof j.iState === "number" && parsed.code !== "786" && parsed.code !== "789") {
       log(j.iState === 1 ? "sys" : "err", parsed.code + " 反馈 iState=" + j.iState +
         (j.iState === 1 ? "（成功）" : j.iState === 0 ? "（失败）" : "（不支持）"));
     }
@@ -895,12 +897,13 @@
         .slice(0, 24).map(function (k) { return [k, hbRaw(j, k)]; });
       renderKv($("ctl-787-info"), pairs.length ? pairs : [["787 反馈", "无参数字段"]]);
     } else if (parsed.code === "789") {
+      var first789 = !Object.keys(state.freq789).length, filled789 = 0;
       FREQS.forEach(function (f) {
         var arr = j["iFreqInfo" + f[1]] || j["aFreqInfo" + f[1]];
-        if (Array.isArray(arr) && arr[0] && typeof arr[0] === "object") state.freq789[f[1]] = arr[0];
+        if (Array.isArray(arr) && arr[0] && typeof arr[0] === "object") { state.freq789[f[1]] = arr[0]; filled789++; }
       });
-      renderAttenDelay();
-      log("sys", "789 已回填");
+      renderAttenDelay(); // 各频点衰减/时延当前值与明细回填
+      if (first789 && filled789) log("sys", "789 已回填 " + filled789 + " 个频点"); // 周期回包不刷日志
     }
   }
   /* 心跳每秒到达: 只刷新徽标, 不重渲染勾选/输入 (避免打断编辑) */
@@ -1043,16 +1046,40 @@
   });
   $("ctl-603-apply").addEventListener("click", function () { sendAttenDelay("603"); });
   $("ctl-604-apply").addEventListener("click", function () { sendAttenDelay("604"); });
-  $("ctl-739-query").addEventListener("click", function () {
+  /* 739 查询剩余频点信息: 4 个 1 频点明细在 600 内, 739 无其查询
+   * 字段; 只查 iDevType 支持的其余频点, 789 aFreqInfo* 回填。 */
+  function query739Payload() {
     var avail = availableBits(state.hb), payload = {};
     FREQS.forEach(function (f) {
-      if (FIRST4.indexOf(f[1]) >= 0) return; // 739 无 4 个 1 频点查询字段
+      if (FIRST4.indexOf(f[1]) >= 0) return;
       if (avail && !avail[f[1]]) return;
       payload["iFreqInfoReq" + f[1]] = 1;
     });
+    return payload;
+  }
+  $("ctl-739-query").addEventListener("click", function () {
+    var payload = query739Payload();
     if (!Object.keys(payload).length) { log("err", "未发送 739：无可查询频点"); return; }
     send("739", payload);
   });
+  /* 连接后循环查 739 (5 s): 首查延后 1.2 s 等首帧 600 到达, 以便按
+   * iDevType 只查支持频点; 周期帧走 sendRawFrame 不记发送日志,
+   * 789 回包只回填不记日志; 断开 stopLoops 停止。 */
+  function start739Loop() {
+    stop739Loop();
+    var tick = function () {
+      if (!state.ready) return;
+      var payload = query739Payload();
+      if (Object.keys(payload).length) sendRawFrame(buildFrame("739", payload));
+    };
+    state.q739Delay = setTimeout(function () { state.q739Delay = null; tick(); }, 1200);
+    state.q739Timer = setInterval(tick, 5000);
+    log("sys", "739 循环查询已开启（5 s）");
+  }
+  function stop739Loop() {
+    if (state.q739Delay) { clearTimeout(state.q739Delay); state.q739Delay = null; }
+    if (state.q739Timer) { clearInterval(state.q739Timer); state.q739Timer = null; }
+  }
   /* 702: 每个节名只能填一个参数, 多参数逐帧发送 */
   function send702(section, pairs) {
     var sent = 0;
@@ -1883,6 +1910,7 @@
     stopEphLoad(true);
     if (state.configQueryTimer) { clearTimeout(state.configQueryTimer); state.configQueryTimer = null; }
     if (state.q736Timer) { clearInterval(state.q736Timer); state.q736Timer = null; }
+    stop739Loop();
     if (typeof stopVert === "function") stopVert();
     ["ctl-syncloc-check", "ctl-ephload-check", "ctl-filecfg-check"].forEach(function (id) {
       var el = $(id); if (el) el.checked = false;
