@@ -20,7 +20,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css?v=20261227">
 <link rel="stylesheet" href="/static/optics.css?v=20261230c">
-<link rel="stylesheet" href="/static/control.css?v=20261230zp">
+<link rel="stylesheet" href="/static/control.css?v=20261230zq">
 </head>
 <body class="control-page">
   <aside class="sidebar">
@@ -401,14 +401,22 @@
           </div>
 
           <div class="ctl-tabpage" data-tabpage="map" hidden>
-            <div class="ctl-row">
-              <label>中心经度 <input id="ctl-map-lon" type="number" step="any"></label>
-              <label>中心纬度 <input id="ctl-map-lat" type="number" step="any"></label>
-              <label>跨度° <input id="ctl-map-span" type="number" step="any" value="0.05" min="0.001"></label>
-              <button class="btn-ghost" type="button" id="ctl-map-refresh">刷新</button>
+            <div class="ctl-row ctl-map-bar">
+              <label>图源 <select id="ctl-map-source">
+                <option value="amap" selected>高德</option>
+                <option value="osm">OSM</option>
+                <option value="carto">CARTO</option>
+                <option value="none">示意</option>
+              </select></label>
+              <label class="ctl-check"><input type="checkbox" id="ctl-map-follow" checked> 跟随模拟位置</label>
+              <button class="btn-ghost" type="button" id="ctl-map-zoom-in">＋</button>
+              <button class="btn-ghost" type="button" id="ctl-map-zoom-out">－</button>
+              <button class="btn-ghost" type="button" id="ctl-map-track-clear">清轨迹</button>
               <span class="ctl-note" id="ctl-map-note"></span>
+              <span class="ctl-grow"></span>
+              <span class="ctl-note" id="ctl-map-attr"></span>
             </div>
-            <canvas id="ctl-map-canvas" width="880" height="520" aria-label="位置示意地图"></canvas>
+            <canvas id="ctl-map-canvas" width="880" height="460" aria-label="位置地图"></canvas>
           </div>
         </section>
       </div>
@@ -421,6 +429,6 @@
       </section>
     </main>
   </div>
-<script src="/static/control.js?v=20261230zp"></script>
+<script src="/static/control.js?v=20261230zq"></script>
 </body>
 </html>
