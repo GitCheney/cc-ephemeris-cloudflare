@@ -159,8 +159,9 @@ ok(readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-switches
   "任意频点面板每行5个等宽网格底部三按钮精简");
 ok(ctlHtml.includes('id="ctl-freq-prn"') && ctlHtml.includes("详细频点PRN") && !ctlHtml.includes('id="ctl-freq-prn" open') &&
   ctlJs.includes("renderFreqPrn") && ctlJs.includes("freqPrnList") && ctlJs.includes('"a" + suffix + "PRN"') && ctlJs.includes("info.aPRN") &&
-  readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-prn-grid{display:grid"),
-  "设备类型下方详细频点PRN默认折叠600四频点789其余紧凑网格");
+  readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-prn-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))") &&
+  ctlJs.includes(".sort(function (a, b) { return Number(a) - Number(b); })"),
+  "设备类型下方详细频点PRN默认折叠600四频点789其余5列网格PRN从小到大排序");
 ok(ctlHtml.includes("初速方向") && ctlHtml.includes("圆周方向") && ctlHtml.includes('id="ctl-cur-sport-angle"') && ctlHtml.includes('id="ctl-cur-sport-dir"') &&
   ctlJs.includes('setText("ctl-cur-sport-angle", hbNum(d,"fInitSpeedHead")===null?"—"') &&
   ctlJs.includes('setText("ctl-cur-sport-dir", hbNum(d,"iCirRotDir")===null?"—"') &&
