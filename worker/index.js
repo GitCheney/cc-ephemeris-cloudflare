@@ -96,10 +96,16 @@ async function readDoc(env, key) {
   }
 }
 
-// QZSS/NavIC params 中其它系统专有字段恒为 null, 输出时删除以精简
+// 各系统 params 中其它系统专有字段恒为 null, 输出时删除以精简
 // JSON; 仅当值为 null 才删, 有值保留 (防源数据变化)。KV 快照与
-// D1 历史原数据不动, 只在 Worker 输出层过滤。
+// D1 历史原数据不动, 只在 Worker 输出层过滤。GLONASS 无此类字段。
 const PRUNE_NULL_PARAMS = {
+  GPS: ["ttm", "fit_interval", "aode", "aodc", "data_source", "bgd_e5a",
+    "bgd_e5b", "bgd_b1i", "bgd_b2i", "iodnav", "shs", "dvs"],
+  BDS: ["l2_codes", "l2_pflag", "data_source", "bgd_e5a", "bgd_e5b",
+    "iodnav", "shs", "dvs"],
+  GAL: ["ttm", "fit_interval", "l2_codes", "l2_pflag", "iodc", "aode",
+    "aodc", "bgd_b1i", "bgd_b2i", "shs", "dvs"],
   QZSS: ["ttm", "fit_interval", "l2_codes", "l2_pflag", "aode", "aodc",
     "data_source", "bgd_e5a", "bgd_e5b", "bgd_b1i", "bgd_b2i",
     "iodnav", "shs", "dvs"],
