@@ -33,6 +33,12 @@ function ageText(age) {
   return future ? `未来 ${text}` : text;
 }
 
+/* "YYYY-MM-DD HH:MM:SS" -> 日期(年份单独成 span, 两列半宽时可隐去) + 时刻 */
+function dateHtml(bj) {
+  if (!bj || bj.length < 19) return esc(bj);
+  return `<span class="d"><span class="y">${bj.slice(0, 5)}</span>${bj.slice(5, 10)}</span><span class="tm">${bj.slice(11)}</span>`;
+}
+
 function rowHtml(it) {
   const epochBj = beijing(it.epoch_utc);
   const seenBj = beijingIso(it.last_seen_at);
@@ -54,12 +60,12 @@ function rowHtml(it) {
   return `<tr>
     <td data-sv="${esc(it.sv)}" class="sat-link" title="查看 ${esc(it.sv)} 的历元历史与星历参数">${esc(it.sv)}</td>
     <td class="num prn">${esc(it.prn)}</td>
-    <td class="time"><span class="d">${epochBj.slice(0, 10)}</span><span class="tm">${epochBj.slice(11)}</span></td>
+    <td class="time" title="${esc(epochBj)}">${dateHtml(epochBj)}</td>
     <td class="age" title="龄期 ${esc(it.age_seconds)} s (基准时刻 - 历元, 负值表示历元在未来)">${ageText(it.age_seconds)}</td>
     <td class="num wk">${wk}</td>
     <td class="num iode">${iode}</td>
     <td class="src">IGS网络</td>
-    <td class="time seen"><span class="d">${seenBj.slice(0, 10)}</span><span class="tm">${seenBj.slice(11)}</span></td>
+    <td class="time seen" title="${esc(seenBj)}">${dateHtml(seenBj)}</td>
   </tr>`;
 }
 
