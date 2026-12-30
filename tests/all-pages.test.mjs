@@ -297,27 +297,35 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
     "机场表自适应容器无横向滚动条名称省略悬停全名纵向滚动保留");
 }
 
-{ // 有效星历页系统区块两列并排: 容器查询双列+半宽紧凑表格无横向滚动条, 窄屏单列
+{ // 有效星历每个系统内部两栏: 系统区块整宽单列, 宽屏系统内拆左右两栏(跨午夜也拆), 窄屏单栏
   const validCss = readFileSync(pub("/static/valid.css"), "utf8");
   const validHtml = readFileSync(pub("/valid.html"), "utf8");
   const cfValidJs = readFileSync(pub("/static/cf-valid.js"), "utf8");
-  ok(validCss.includes(".content { container-type: inline-size; }") &&
-     validCss.includes("#valid-main {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);") &&
-     validCss.includes("@container (min-width: 1020px)") &&
-     validCss.includes("#valid-main { grid-template-columns: repeat(2, minmax(0, 1fr)); }") &&
-     validCss.includes("#valid-main .split .tbl { overflow-x: hidden; }") &&
-     validCss.includes("#valid-main .split table { table-layout: fixed; width: 100%; max-width: 100%; }") &&
-     validCss.includes("#valid-main .split thead th:nth-child(7)") &&
-     validCss.includes("#valid-main .split .d .y { display: none; }") &&
-     validCss.includes("#valid-main > .results:only-child { grid-column: 1 / -1; }"),
-    "有效星历宽屏系统两列并排半宽固定布局无横向滚动条窄屏单列");
-  ok(cfValidJs.includes("function dateHtml(bj)") &&
+  const validJs = readFileSync(pub("/static/valid.js"), "utf8");
+  ok(!validCss.includes("#valid-main { grid-template-columns: repeat(2") &&
+     !validCss.includes("@container (min-width: 1020px)") &&
+     validCss.includes('.split[data-cols="2"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }') &&
+     validCss.includes('.split[data-cols="2"] .tbl { overflow-x: hidden; }') &&
+     validCss.includes('.split[data-cols="2"] table { table-layout: fixed; width: 100%; max-width: 100%; }') &&
+     validCss.includes('.split[data-cols="2"] thead th:nth-child(7)') &&
+     validCss.includes('.split[data-cols="2"] .d .y { display: none; }') &&
+     !validCss.includes('.split[data-cols="2"][data-same-day="1"] .d'),
+    "有效星历系统整宽单列内部两栏半宽固定布局无横向滚动条");
+  ok(!validJs.includes("dataset.sameDay") &&
+     validJs.includes("const NEED_PER_TABLE = 520;") &&
+     validJs.includes("room >= NEED_PER_TABLE * 2 + 22") &&
+     validJs.includes("Math.ceil(st.all.length / 2)") &&
+     validJs.includes("st.wrap.dataset.split === '1'") &&
+     cfValidJs.includes("const SPLIT_SYS = new Set(['GPS', 'BDS', 'GAL', 'GLO']);") &&
+     cfValidJs.includes('data-split="${SPLIT_SYS.has(sys) ? 1 : 0}"') &&
+     cfValidJs.includes("function dateHtml(bj)") &&
      cfValidJs.includes('<span class="y">${bj.slice(0, 5)}</span>') &&
      cfValidJs.includes('title="${esc(epochBj)}"') &&
-     validHtml.includes("/static/valid.css?v=20261231a") &&
-     validHtml.includes("/static/cf-valid.js?v=20261231a") &&
+     cfValidJs.includes("import('./valid.js?v=20261231b')") &&
+     validHtml.includes("/static/valid.css?v=20261231b") &&
+     validHtml.includes("/static/cf-valid.js?v=20261231b") &&
      validHtml.includes('id="valid-count"') && validHtml.includes("下载 JSON"),
-    "历元接收时间年份可隐去完整时刻title顶部统计按钮保留版本号bump");
+    "拆栏不看同组日期跨午夜也拆仅四系统QZSSNavIC单栏左右各半版本号bump");
 }
 
 console.log(`\n${n} assertions passed`);
