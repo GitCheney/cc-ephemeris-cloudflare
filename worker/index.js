@@ -10,8 +10,10 @@
 // 后台管理 (访问统计/存储管理) 见 worker/admin.js, 统计存 D1、对象存 KV。
 
 import {
-  autoCleanTraffic, b4PageVisible, collectSourceUpdates, fetchMonitorHead,
-  handleAdmin, readStateValue, recordTraffic, trafficRoute, writeStateValue,
+  autoCleanTraffic, b4PageVisible, collectEtagChecks,
+  collectSourceUpdates,
+  fetchMonitorHeadDetailed, handleAdmin, readStateValue, recordTraffic,
+  trafficRoute, writeStateValue,
 } from "./admin.js";
 
 const SYSTEM_ALIAS = {
@@ -527,8 +529,10 @@ const CACHEABLE = /^\/(valid\/[a-z]+\.json|api\/v1\/(export\.json|rinex\/nav|b4(
  * 执行, 15 分钟节奏下新鲜度优于此前 18 分钟网格; 其更新
  * 不体现在 brdc_last 指纹上, 由每轮强制点保证至少每
  * 15 分钟刷新一次。
- * Actions schedule 另保留刻钟后 2 分钟的备份触发 (见
- * sync.yml), 防 Worker Cron 整体失效。每月另提交一次
+ * Actions schedule 另保留刻钟后 9 分钟的备份触发 (见
+ * sync.yml, 本窗口已有新快照时自动跳过), 防 Worker Cron
+ * 整体失效。刻钟后 8..14 分钟为 Worker 补触发区, 强制点
+ * 被错过或 dispatch 失败时在此补上。每月另提交一次
  * 保活记录, 避免公开仓库因长期无活动被自动禁用定时任务。
  * 需要 Worker Secret: GITHUB_TOKEN (公开仓 Contents/Actions 读写)。
  */
@@ -552,10 +556,10 @@ async function githubApi(env, path, options = {}) {
 
 // HEAD 取源文件指纹: 优先 ETag, 无 ETag 用 Last-Modified+长度组合;
 // 请求失败或两者皆无时返回 null (窗口内下一分钟重试, 强制点照常同步)。
-// 与更新监测共用同一次 HEAD (fetchMonitorHead), 不重复请求源站。
+// 与更新监测共用同一次 HEAD (fetchMonitorHeadDetailed), 不重复请求。
 async function fetchBkgFingerprint() {
-  const head = await fetchMonitorHead(BKG_BRDC_URL);
-  return head ? head.fingerprint : null;
+  const head = await fetchMonitorHeadDetailed(BKG_BRDC_URL);
+  return head.ok ? head.fingerprint : null;
 }
 
 // 进程内最近一次 dispatch 记录: D1 写失败时作防重复兜底
@@ -569,14 +573,17 @@ async function triggerQuarterHourSync(env, brdcHead = undefined) {
   const nowUnix = Math.floor(Date.now() / 1000);
   const windowStart = Math.floor(nowUnix / 900) * 900;
   const offsetMinute = Math.floor((nowUnix - windowStart) / 60);
-  // 窗口外 (刻钟当分钟与刻钟后 8..14 分钟) 直接返回
-  if (offsetMinute < SYNC_WINDOW_FIRST_MINUTE
-    || offsetMinute > SYNC_WINDOW_FORCE_MINUTE) return;
+  // 刻钟当分钟直接返回 (源站新文件尚未生成, +1 分钟首查)。
+  // 刻钟后 8..14 分钟为补触发区: 正常情况下 +7 分钟强制点已
+  // dispatch 并记录 window_start, 下方同窗口判定会直接返回;
+  // 只有强制点被错过 (Cron 漏触发/延迟) 或 +7 dispatch 失败未
+  // 记录时, 补触发区才真正触发, 避免整轮同步丢失等到下一刻钟。
+  if (offsetMinute < SYNC_WINDOW_FIRST_MINUTE) return;
 
   const [health, fingerprint, stateRaw] = await Promise.all([
     readDoc(env, "health"),
     brdcHead !== undefined
-      ? Promise.resolve(brdcHead ? brdcHead.fingerprint : null)
+      ? Promise.resolve(brdcHead?.ok ? brdcHead.fingerprint : null)
       : fetchBkgFingerprint(),
     readStateValue(env, SYNC_STATE_KEY),
   ]);
@@ -587,23 +594,38 @@ async function triggerQuarterHourSync(env, brdcHead = undefined) {
     && (memorySyncState.dispatched_at || 0) > (state?.dispatched_at || 0)) {
     state = memorySyncState;
   }
-  // 本窗口已触发过: 不重复
+  // 本窗口已触发过: 不重复 (含补触发区)
   if (state?.window_start === windowStart) return;
-  // 无状态记录但本窗口已有新快照落地 (备份 schedule/手动同步): 不重复
-  if (!state && snapshotAt >= windowStart) return;
 
-  const changed = fingerprint !== null && fingerprint !== state?.etag;
+  // 无基线指纹 (首次运行/强制同步时 HEAD 失败未记录) 不算变化:
+  // 本窗口已有新快照时不因缺基线重复同步, 快照陈旧时由下方
+  // noBaseline/强制点触发并建立基线。
+  const changed = fingerprint !== null && state?.etag != null
+    && fingerprint !== state.etag;
+  const noBaseline = !state && snapshotAt < windowStart;
   // 上一窗口 dispatch 后快照仍未落地: 同步失败, 本窗口立即重试
   const lost = (state?.dispatched_at || 0) > snapshotAt;
   const force = offsetMinute >= SYNC_WINDOW_FORCE_MINUTE;
-  if (!changed && !lost && !force) return; // 未变化: 等下一分钟重试
+  // 本窗口已有新快照落地 (备份 schedule/手动同步) 且指纹未再
+  // 变化: 不重复强制同步。指纹已变化说明快照之后源站又更新,
+  // 仍须同步; HEAD 失败取不到指纹时本窗口已有快照, 变化留待
+  // 下一窗口检出, 不在本窗口盲目重复。
+  if (snapshotAt >= windowStart && !changed && !lost) return;
+  if (!changed && !lost && !force && !noBaseline) return; // 未变化: 等下一分钟重试
+  // 补触发区只补强制点: 指纹变化本应在窗口内已触发, 若窗口内
+  // Cron 整体漏触发, changed/lost/force 任一成立都会走到这里补上。
 
   const res = await githubApi(env, "/actions/workflows/sync.yml/dispatches", {
     method: "POST",
     body: JSON.stringify({ ref: "main" }),
   }).catch(() => null);
-  // dispatch 失败不记录状态, 窗口内下一分钟 (或下一窗口) 重试, 不漏同步
-  if (!res || !res.ok) return;
+  // dispatch 失败不记录状态, 窗口内下一分钟 (或补触发区/下一
+  // 窗口) 重试, 不漏同步; 失败原因记日志便于排查 (token 失效等)。
+  if (!res || !res.ok) {
+    console.error("[sync] workflow dispatch failed:",
+      res ? `HTTP ${res.status}` : "network error");
+    return;
+  }
   memorySyncState = {
     // HEAD 失败时保留旧指纹, 避免下轮误判变化; 强制点保证不漏同步
     etag: fingerprint ?? state?.etag ?? null,
@@ -632,22 +654,43 @@ async function monthlyKeepalive(env) {
 export default {
   async scheduled(event, env, ctx) {
     if (event.cron === "17 3 1 * *") {
-      ctx.waitUntil(monthlyKeepalive(env));
+      ctx.waitUntil(monthlyKeepalive(env).catch((err) => {
+        console.error("[keepalive] monthlyKeepalive failed:", err);
+      }));
     } else {
       // 每分钟: 先取 brdc_last HEAD (同步窗口检查与更新监测共用),
       // 同步判定优先执行, 监测采集随后且失败不阻断同步。
       ctx.waitUntil((async () => {
-        const brdcHead = await fetchMonitorHead(BKG_BRDC_URL).catch(() => null);
-        await triggerQuarterHourSync(env, brdcHead).catch(() => {});
+        const startUnix = Math.floor(Date.now() / 1000);
+        const scheduledUnix = Math.floor(
+          (event.scheduledTime || Date.now()) / 1000);
+        const brdcHead = await fetchMonitorHeadDetailed(BKG_BRDC_URL)
+          .catch((err) => {
+            console.error("[sync] brdc_last HEAD failed:", err);
+            return null;
+          });
+        await triggerQuarterHourSync(env, brdcHead).catch((err) => {
+          console.error("[sync] triggerQuarterHourSync failed:", err);
+        });
         await collectSourceUpdates(
-          env, Math.floor(Date.now() / 1000), brdcHead,
-        ).catch(() => {});
+          env, startUnix, brdcHead, scheduledUnix,
+        ).catch((err) => {
+          console.error("[monitor] collectSourceUpdates failed:", err);
+        });
+        // 独立 5 分钟 ETag 记录: 只记录不触发, 与同步/监测互不影响
+        await collectEtagChecks(
+          env, startUnix, scheduledUnix,
+        ).catch((err) => {
+          console.error("[etag-log] collectEtagChecks failed:", err);
+        });
       })());
       // 后台自动清理开启时, 随定时任务删除过期访问统计;
       // Cron 每分钟触发, 清理每小时一次足够 (整点后 8 分钟,
       // 避开同步窗口)
       if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 8) {
-        ctx.waitUntil(autoCleanTraffic(env).catch(() => {}));
+        ctx.waitUntil(autoCleanTraffic(env).catch((err) => {
+          console.error("[admin] autoCleanTraffic failed:", err);
+        }));
       }
     }
   },

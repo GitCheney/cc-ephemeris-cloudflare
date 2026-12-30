@@ -68,6 +68,24 @@ const SCHEMA = [
      PRIMARY KEY (source, detected_at)
    )`,
   "CREATE INDEX IF NOT EXISTS idx_source_updates_time ON source_updates (detected_at)",
+  // 独立 5 分钟 ETag 记录: 每 5 分钟对全部数据源 HEAD 一次,
+  // 每次检查都记一行 (含失败), 与更新监测完全独立, 保留 7 天
+  // (见 collectEtagChecks)
+  `CREATE TABLE IF NOT EXISTS etag_checks (
+     source TEXT NOT NULL,
+     checked_at INTEGER NOT NULL,
+     url TEXT NOT NULL,
+     http_status INTEGER,
+     ok INTEGER NOT NULL,
+     error TEXT,
+     etag TEXT,
+     last_modified INTEGER,
+     size INTEGER,
+     fingerprint TEXT,
+     changed INTEGER,
+     PRIMARY KEY (source, checked_at)
+   )`,
+  "CREATE INDEX IF NOT EXISTS idx_etag_checks_time ON etag_checks (checked_at)",
 ];
 
 /* ---------------- 基础工具 ---------------- */
@@ -267,7 +285,8 @@ export async function readStateValue(env, key) {
       "SELECT value FROM state WHERE key=?",
     ).bind(key).first();
     return row?.value ?? null;
-  } catch {
+  } catch (err) {
+    console.error(`[state] read ${key} failed:`, err);
     return null;
   }
 }
@@ -280,7 +299,8 @@ export async function writeStateValue(env, key, value) {
       "INSERT INTO state VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
     ).bind(key, value).run();
     return true;
-  } catch {
+  } catch (err) {
+    console.error(`[state] write ${key} failed:`, err);
     return false;
   }
 }
@@ -377,7 +397,7 @@ function adminShell(title, login, body) {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
   <title>${title} · CC广播星历服务</title>
-  <link rel="stylesheet" href="/static/admin.css?v=20261230b">
+  <link rel="stylesheet" href="/static/admin.css?v=20261230c">
   <script src="/static/theme.js?v=202612180045" defer></script>
 </head>
 <body>
@@ -388,7 +408,7 @@ function adminShell(title, login, body) {
     </a>
     <nav aria-label="后台操作">
       <a href="/">返回总览</a>
-      ${login ? "" : '<a href="/admin">访问分析</a><a href="/admin/storage">存储管理</a><a href="/admin/sources">数据源</a><a href="/admin/monitor">更新监测</a><a href="/admin/apis">API 接口</a>'}
+      ${login ? "" : '<a href="/admin">访问分析</a><a href="/admin/storage">存储管理</a><a href="/admin/sources">数据源</a><a href="/admin/monitor">更新监测</a><a href="/admin/etag-log">5 分钟记录</a><a href="/admin/apis">API 接口</a>'}
       <button type="button" data-theme-toggle aria-label="切换深浅色" title="切换深浅色">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
       </button>
@@ -647,15 +667,17 @@ function dataSources(nowUnix) {
  * Cron: brdc_last 每分钟检查 (与同步窗口检查共用同一次 HEAD,
  * 由 index.js 传入结果, 不重复请求); 其余源每 5 分钟检查一次。
  * 只记指纹 (ETag, 无则 Last-Modified+长度; 含 URL 以识别日文件/
- * 小时文件换名) 变化事件到 source_updates, 不记每次检查; 首轮
- * 观察只作基线不计事件。保留 7 天, 每小时清理一次。监测失败
- * 一律忽略, 不阻断同步 dispatch。
+ * 小时文件换名) 变化事件到 source_updates; 首轮观察只作基线
+ * 不计事件。每次到期检测另记 monitor_check 最近检测状态 (时刻/
+ * HTTP 状态/指纹), 页面据此区分没变化与没检测到。保留 7 天,
+ * 每小时清理一次。监测失败记日志但不阻断同步 dispatch。
  * 小时 _IN 监测最近完整小时文件: 当前小时文件在整点后才生成,
  * 监测它永远 404 且换名后漏检; 完整小时文件出现时刻即其生成
  * 延迟, 正是要测的量。日文件监测当天 (UTC) 文件。
  * D1 写量: 变化事件 brdc 约 96/天、WRD 日文件各约 24/天、
  * 小时文件各约 24/天, 合计约 200 行/天, 另每次变化更新一条
- * state 指纹, 远低于 D1 免费 100,000 行写/天。 */
+ * state 指纹, 另每轮到期检测写一条 monitor_check 最近检测状态
+ * (约 2600 行/天), 合计远低于 D1 免费 100,000 行写/天。 */
 const MONITOR_RETENTION_SECONDS = 7 * 86400;
 const MONITOR_WINDOW_SECONDS = 48 * 3600;
 const MONITOR_SOURCES = [
@@ -671,9 +693,14 @@ const MONITOR_SOURCES = [
     url: (nowUnix) => hourlyUrl("KRGG00ATF", new Date((nowUnix - 3600) * 1000)) },
 ];
 
-// HEAD 取源文件指纹与元数据; 失败/无指纹返回 null。
-// index.js 同步检查与监测共用此函数, 同一轮只发一次 HEAD。
-export async function fetchMonitorHead(url) {
+// HEAD 取源文件指纹与元数据 (详细版): 成功/失败都返回结构化结果,
+// 监测页据此区分「没变化」与「没检测到」(HTTP 状态/网络错误)。
+// index.js 同步检查与监测共用同一次 HEAD, 不重复请求源站。
+export async function fetchMonitorHeadDetailed(url) {
+  const fail = (httpStatus, error) => ({
+    ok: false, httpStatus, error,
+    etag: null, lastModified: null, size: null, fingerprint: null,
+  });
   try {
     const res = await fetch(url, {
       method: "HEAD",
@@ -681,7 +708,7 @@ export async function fetchMonitorHead(url) {
       signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout
         ? AbortSignal.timeout(5000) : undefined,
     });
-    if (!res.ok) return null;
+    if (!res.ok) return fail(res.status, `HTTP ${res.status}`);
     const etag = res.headers.get("etag");
     const modifiedRaw = res.headers.get("last-modified");
     const lengthRaw = res.headers.get("content-length");
@@ -690,33 +717,53 @@ export async function fetchMonitorHead(url) {
     const modifiedMs = modifiedRaw ? Date.parse(modifiedRaw) : NaN;
     const fingerprint = etag
       || (modifiedRaw || size != null ? `${modifiedRaw || ""}|${size ?? ""}` : null);
-    if (!fingerprint) return null;
+    if (!fingerprint) return fail(res.status, "响应无 ETag/Last-Modified/Content-Length");
     return {
+      ok: true, httpStatus: res.status, error: null,
       etag: etag || null,
       lastModified: Number.isNaN(modifiedMs) ? null : Math.floor(modifiedMs / 1000),
       size,
       fingerprint,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return fail(null, err?.name === "TimeoutError" ? "HEAD 超时 (5 秒)"
+      : `网络错误: ${err?.message || err}`);
   }
 }
 
-// 采集一轮: brdcHead 为 index.js 本轮已取的 brdc_last HEAD 结果
-// (null 表示取失败, 本轮不记 brdc)。返回 {checked, events}。
-export async function collectSourceUpdates(env, nowUnix, brdcHead = null) {
+// 兼容版: 失败返回 null (同步窗口判定只关心指纹有无)。
+export async function fetchMonitorHead(url) {
+  const head = await fetchMonitorHeadDetailed(url);
+  return head.ok ? head : null;
+}
+
+// 采集一轮: brdcHead 为 index.js 本轮已取的 brdc_last HEAD 详细
+// 结果 (fetchMonitorHeadDetailed; null/旧形状按失败/成功兼容处理)。
+// scheduledUnix 为 Cron 计划时刻: 5 分钟节拍按计划分钟判定, Cron
+// 延迟跨分钟时不跳过本轮其余源检测; detected_at 仍记实际时刻。
+// 每轮到期检测都记录 monitor_check:<id> (时刻/状态/指纹), 监测页
+// 据此区分「没变化」与「没检测到」。返回 {checked, events}。
+export async function collectSourceUpdates(
+  env, nowUnix, brdcHead = null, scheduledUnix = nowUnix,
+) {
   if (!env.DB) return { checked: 0, events: 0 };
   try {
     await ensureDb(env);
-    const minute = Math.floor(nowUnix / 60);
+    const minute = Math.floor(scheduledUnix / 60);
     const due = MONITOR_SOURCES.filter(
       (s) => s.checkMinutes === 1 || minute % s.checkMinutes === 0,
     );
     const heads = await Promise.all(due.map(async (source) => {
       const url = source.url(nowUnix);
-      const head = source.id === "brdc_last"
+      let head = source.id === "brdc_last"
         ? brdcHead
-        : await fetchMonitorHead(url);
+        : await fetchMonitorHeadDetailed(url);
+      if (!head) {
+        head = { ok: false, httpStatus: null, error: "HEAD 未执行或失败",
+          etag: null, lastModified: null, size: null, fingerprint: null };
+      } else if (head.ok === undefined) { // 旧形状成功结果
+        head = { ok: true, httpStatus: 200, error: null, ...head };
+      }
       return { source, url, head };
     }));
     const keys = ["monitor_started_at",
@@ -733,7 +780,23 @@ export async function collectSourceUpdates(env, nowUnix, brdcHead = null) {
     }
     let events = 0;
     for (const { source, url, head } of heads) {
-      if (!head) continue;
+      // 最近检测状态: 每轮到期都写 (含失败), 页面显示检测时刻/
+      // HTTP 状态/最近指纹; 写量约 2600 行/天, 远低于免费额度。
+      writes.push(env.DB.prepare(
+        "INSERT INTO state VALUES(?, ?) "
+        + "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      ).bind(`monitor_check:${source.id}`, JSON.stringify({
+        at: nowUnix,
+        ok: head.ok,
+        http_status: head.httpStatus ?? null,
+        error: head.error ?? null,
+        url,
+        etag: head.etag ?? null,
+        last_modified: head.lastModified ?? null,
+        size: head.size ?? null,
+        fingerprint: head.ok ? `${url}|${head.fingerprint}` : null,
+      })));
+      if (!head.ok) continue;
       // 指纹含 URL: 日文件/小时文件换名即新文件出现, 计一次更新
       const fingerprint = `${url}|${head.fingerprint}`;
       const prev = state[`monitor_fp:${source.id}`];
@@ -757,8 +820,11 @@ export async function collectSourceUpdates(env, nowUnix, brdcHead = null) {
     }
     if (writes.length) await env.DB.batch(writes);
     return { checked: due.length, events };
-  } catch {
-    return { checked: 0, events: 0 }; // 监测失败不阻断同步
+  } catch (err) {
+    // 监测失败不阻断同步, 但必须留日志 (Workers Logs 可查),
+    // 不能静默吞掉, 否则页面无数据时无从排查。
+    console.error("[monitor] collectSourceUpdates failed:", err);
+    return { checked: 0, events: 0 };
   }
 }
 
@@ -777,7 +843,8 @@ function monitorStats(events, prev, period) {
   let last = prev ? monitorEventTime(prev) : null;
   for (const event of events) {
     const at = monitorEventTime(event);
-    if (last != null) intervals.push((at - last) / 60);
+    // 源站时钟回拨/文件重生成时事件时刻可能倒退, 负间隔不计入汇总
+    if (last != null && at >= last) intervals.push((at - last) / 60);
     last = at;
   }
   const avg = (list) => (list.length
@@ -826,6 +893,16 @@ async function monitorPage(env, nowUnix) {
     "SELECT value FROM state WHERE key='monitor_started_at'",
   ).first();
   const startedAt = parseInt(startedRow?.value || "0", 10) || null;
+  // 各源最近检测状态: 区分「没变化」与「没检测到」
+  const checkRows = (await env.DB.prepare(
+    "SELECT key, value FROM state WHERE key LIKE 'monitor_check:%'",
+  ).all()).results;
+  const checkBySource = {};
+  for (const row of checkRows) {
+    try {
+      checkBySource[row.key.slice("monitor_check:".length)] = JSON.parse(row.value);
+    } catch { /* 损坏记录按无检测处理 */ }
+  }
 
   const sections = MONITOR_SOURCES.map((source) => {
     const list = events.filter((e) => e.source === source.id);
@@ -843,8 +920,27 @@ async function monitorPage(env, nowUnix) {
     }).join("\n            ");
     const xLabels = [since, since + 86400, nowUnix].map((at, i) => {
       const p = beijingParts(at);
-      return `<text x="${x(at).toFixed(1)}" y="156">${p.md} ${p.hm}</text>`;
+      const anchor = i === 0 ? "start" : i === 2 ? "end" : "middle";
+      return `<text x="${x(at).toFixed(1)}" y="156" text-anchor="${anchor}">${p.md} ${p.hm}</text>`;
     }).join("\n            ");
+    const check = checkBySource[source.id];
+    let checkLine;
+    if (!check?.at) {
+      checkLine = "最近检测：尚无记录（部署后首轮到期检测自动记录）";
+    } else {
+      const stale = nowUnix - check.at > source.checkMinutes * 180 + 120;
+      const status = check.ok
+        ? `正常 (HTTP ${check.http_status ?? 200})`
+        : `失败：${escapeHtml(check.error || "未知错误")}`;
+      const fp = check.etag || (check.fingerprint
+        ? check.fingerprint.split("|").slice(1).join("|") : null);
+      checkLine = `最近检测 ${beijingStamp(check.at)} · 状态 ${status}`
+        + (stale ? " · ⚠ 检测已停滞（超过 3 个检测周期未更新）" : "")
+        + (check.last_modified
+          ? ` · 源站更新 ${beijingStamp(check.last_modified)}` : "")
+        + (check.size != null ? ` · 大小 ${fmtSize(check.size)}` : "")
+        + (fp ? ` · 最近指纹 <span title="${escapeHtml(fp)}">${escapeHtml(fp.slice(0, 24))}</span>` : "");
+    }
     const rows = [...list].reverse().slice(0, 40).map((event, i) => {
       const index = list.length - 1 - i;
       const interval = index === 0 && !prevBySource[source.id]
@@ -862,6 +958,7 @@ async function monitorPage(env, nowUnix) {
     return `    <section class="glass monitor">
       <h2>${escapeHtml(source.name)}</h2>
       <p>每 ${source.checkMinutes} 分钟检测 · 近 48 小时更新 ${stats.count} 次 · 平均延迟 ${fmtMinutes(stats.avgDelay)} · 最大延迟 ${fmtMinutes(stats.maxDelay)} · 平均间隔 ${fmtMinutes(stats.avgInterval)} · 最大间隔 ${fmtMinutes(stats.maxInterval)} · 超 7 分钟 ${stats.over7} 次</p>
+      <p>${checkLine}</p>
       <div class="scroll" tabindex="0" role="region" aria-label="${escapeHtml(source.name)} 延迟散点">
         <svg class="chart monitor-chart" viewBox="0 0 760 168" role="img" aria-label="${escapeHtml(source.name)} 近 48 小时更新延迟散点">
             <path d="M78 16H738"/><path d="M78 ${16 + plotH}H738"/>
@@ -890,9 +987,170 @@ async function monitorPage(env, nowUnix) {
       <div class="tools"><a href="/admin/sources">数据源</a><a class="refresh" href="/admin/monitor">刷新</a></div>
     </div>
 ${sections}
-    <footer>近 48 小时数据，事件保留 7 天。只记录指纹变化事件，首轮观察为基线不计。延迟为源站更新时刻（Last-Modified，无则检测时刻）距最近刻钟（brdc_last）或整点（其余源）的分钟数；超 7 分钟指延迟超过 7 分钟的次数，对 brdc_last 即更新落在同步强制窗口之外的次数。brdc_last 每分钟检测，其余源每 5 分钟检测，检测时刻有相应粒度；小时 _IN 监测最近完整小时文件，其出现时刻即生成延迟。</footer>
+    <footer>近 48 小时数据，事件保留 7 天。只记录指纹变化事件，首轮观察为基线不计。延迟为源站更新时刻（Last-Modified，无则检测时刻）距最近刻钟（brdc_last）或整点（其余源）的分钟数；超 7 分钟指延迟超过 7 分钟的次数，对 brdc_last 即更新落在同步强制窗口之外的次数。brdc_last 每分钟检测，其余源每 5 分钟检测，检测时刻有相应粒度；每源「最近检测」行显示上次 HEAD 时刻、HTTP 状态与最近指纹，无更新事件但最近检测正常即源站未变化，检测失败或停滞会在此标明。小时 _IN 监测最近完整小时文件，其出现时刻即生成延迟；日文件按 UTC 日期换名，新一天文件未生成时检测状态为 HTTP 404，出现时计一次更新。</footer>
   </main>`;
   return htmlResponse(adminShell("更新监测", false, body));
+}
+
+/* ---------------- 独立 5 分钟 ETag 记录 (后台) ----------------
+ * 另加一路独立采集: 每 5 分钟对全部数据源各发一次 HEAD, 只
+ * 记录不触发同步。与更新监测完全独立: 独立数据表 etag_checks、
+ * 独立指纹状态 etag_log_fp:<source>、brdc_last 也不复用同步/
+ * 监测的 HEAD 结果。更新监测只记指纹变化事件, 本页记每次检查
+ * (含 HTTP 失败与网络错误), 便于核对每个 5 分钟时刻源站状态。
+ * 变化标记: 与本路上一成功指纹比较, 变化=1、未变=0、首轮
+ * 基线或检测失败=NULL。保留 7 天, 每小时清理一次。
+ * 写量: 5 源 x 288 次/天 = 1,440 行/天, 另指纹变化时更新
+ * 一条 state, 合计远低于 D1 免费 100,000 行写/天。 */
+const ETAG_LOG_RETENTION_SECONDS = 7 * 86400;
+const ETAG_LOG_WINDOW_SECONDS = 48 * 3600;
+
+// 采集一轮: scheduledUnix 为 Cron 计划时刻, 按计划分钟判定
+// 是否到期 (每 5 分钟), Cron 延迟跨分钟不跳过本轮; checked_at
+// 记实际时刻。未到期返回 {checked:0, changes:0}。失败逐源记录
+// 状态, 整轮失败记日志, 均不影响同步与更新监测。
+export async function collectEtagChecks(
+  env, nowUnix, scheduledUnix = nowUnix,
+) {
+  if (!env.DB) return { checked: 0, changes: 0 };
+  if (Math.floor(scheduledUnix / 60) % 5 !== 0) {
+    return { checked: 0, changes: 0 };
+  }
+  try {
+    await ensureDb(env);
+    const heads = await Promise.all(MONITOR_SOURCES.map(async (source) => {
+      const url = source.url(nowUnix);
+      const head = await fetchMonitorHeadDetailed(url);
+      return { source, url, head };
+    }));
+    const keys = ["etag_log_started_at",
+      ...MONITOR_SOURCES.map((s) => `etag_log_fp:${s.id}`)];
+    const rows = (await env.DB.prepare(
+      `SELECT key, value FROM state WHERE key IN (${keys.map(() => "?").join(",")})`,
+    ).bind(...keys).all()).results;
+    const state = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    const writes = [];
+    if (!state.etag_log_started_at) {
+      writes.push(env.DB.prepare(
+        "INSERT OR IGNORE INTO state VALUES('etag_log_started_at', ?)",
+      ).bind(String(nowUnix)));
+    }
+    let changes = 0;
+    for (const { source, url, head } of heads) {
+      const fingerprint = head.ok ? `${url}|${head.fingerprint}` : null;
+      const prev = state[`etag_log_fp:${source.id}`];
+      const changed = !head.ok || prev == null
+        ? null : (fingerprint !== prev ? 1 : 0);
+      if (changed === 1) changes += 1;
+      writes.push(env.DB.prepare(
+        "INSERT OR REPLACE INTO etag_checks VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(
+        source.id, nowUnix, url, head.httpStatus ?? null,
+        head.ok ? 1 : 0, head.error ?? null, head.etag ?? null,
+        head.lastModified ?? null, head.size ?? null, fingerprint, changed,
+      ));
+      if (head.ok && fingerprint !== prev) {
+        writes.push(env.DB.prepare(
+          "INSERT INTO state VALUES(?, ?) "
+          + "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        ).bind(`etag_log_fp:${source.id}`, fingerprint));
+      }
+    }
+    // 保留 7 天: 每小时清理一次 (整点轮次, 与到期判定同为 5 分钟倍数)
+    if (new Date(scheduledUnix * 1000).getUTCMinutes() === 0) {
+      writes.push(env.DB.prepare(
+        "DELETE FROM etag_checks WHERE checked_at < ?",
+      ).bind(nowUnix - ETAG_LOG_RETENTION_SECONDS));
+    }
+    if (writes.length) await env.DB.batch(writes);
+    return { checked: heads.length, changes };
+  } catch (err) {
+    console.error("[etag-log] collectEtagChecks failed:", err);
+    return { checked: 0, changes: 0 };
+  }
+}
+
+async function etagLogPage(env, nowUnix) {
+  await ensureDb(env);
+  const since = nowUnix - ETAG_LOG_WINDOW_SECONDS;
+  const checks = (await env.DB.prepare(
+    "SELECT source, checked_at, url, http_status, ok, error, etag, "
+    + "last_modified, size, fingerprint, changed FROM etag_checks "
+    + "WHERE checked_at >= ? ORDER BY checked_at ASC",
+  ).bind(since).all()).results;
+  // 每源最近一次检查 (可早于 48 小时窗口, 停滞时仍能看到)
+  const latestRows = (await env.DB.prepare(
+    "SELECT source, checked_at, http_status, ok, error, etag, "
+    + "last_modified, size, changed FROM etag_checks "
+    + "WHERE (source, checked_at) IN "
+    + "(SELECT source, MAX(checked_at) FROM etag_checks GROUP BY source)",
+  ).all()).results;
+  const latestBySource = Object.fromEntries(
+    latestRows.map((r) => [r.source, r]));
+  const startedRow = await env.DB.prepare(
+    "SELECT value FROM state WHERE key='etag_log_started_at'",
+  ).first();
+  const startedAt = parseInt(startedRow?.value || "0", 10) || null;
+
+  const sections = MONITOR_SOURCES.map((source) => {
+    const list = checks.filter((c) => c.source === source.id);
+    const changeCount = list.filter((c) => c.changed === 1).length;
+    const failCount = list.filter((c) => !c.ok).length;
+    const latest = latestBySource[source.id];
+    let latestLine;
+    if (!latest) {
+      latestLine = "最近检查：尚无记录（部署后首个 5 分钟时刻自动记录）";
+    } else {
+      const stale = nowUnix - latest.checked_at > 15 * 60 + 120;
+      const status = latest.ok
+        ? `正常 (HTTP ${latest.http_status ?? 200})`
+        : `失败：${escapeHtml(latest.error || "未知错误")}`;
+      latestLine = `最近检查 ${beijingStamp(latest.checked_at)} · 状态 ${status}`
+        + (stale ? " · ⚠ 记录已停滞（超过 3 个周期未更新）" : "")
+        + (latest.last_modified
+          ? ` · 源站更新 ${beijingStamp(latest.last_modified)}` : "")
+        + (latest.etag ? ` · ETag ${escapeHtml(latest.etag)}` : "");
+    }
+    const rows = [...list].reverse().slice(0, 100).map((check) => {
+      const status = check.ok
+        ? `HTTP ${check.http_status ?? 200}`
+        : escapeHtml(check.error || "失败");
+      const mark = check.changed === 1
+        ? '<span class="changed">变化</span>'
+        : check.changed === 0 ? "未变" : "—";
+      const etag = check.etag
+        ? `<span title="${escapeHtml(check.etag)}">${escapeHtml(check.etag.slice(0, 18))}</span>`
+        : "—";
+      return `<tr><td>${beijingStamp(check.checked_at)}</td>`
+        + `<td>${status}</td><td>${etag}</td>`
+        + `<td>${check.last_modified ? beijingStamp(check.last_modified) : "—"}</td>`
+        + `<td>${check.size == null ? "—" : fmtSize(check.size)}</td>`
+        + `<td>${mark}</td></tr>`;
+    }).join("\n          ");
+    return `    <section class="glass monitor etag-log">
+      <h2>${escapeHtml(source.name)}</h2>
+      <p>近 48 小时检查 ${list.length} 次 · 变化 ${changeCount} 次 · 失败 ${failCount} 次</p>
+      <p>${latestLine}</p>
+      <div class="scroll events" tabindex="0" role="region" aria-label="${escapeHtml(source.name)} 5 分钟检查记录">
+        <table><thead><tr><th>检查时刻</th><th>状态</th><th>ETag</th><th>源站更新时刻</th><th>大小</th><th>变化</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="6">暂无检查记录（数据积累中）</td></tr>'}</tbody>
+        </table>
+      </div>
+      ${list.length > 100 ? `<p>记录表仅显示最近 100 条，共 ${list.length} 条；汇总含全部。</p>` : ""}
+    </section>`;
+  }).join("\n");
+
+  const body = `  <main class="dashboard">
+    <div class="heading">
+      <div><h1>5 分钟记录</h1><p>北京时间 · ${beijingStamp(nowUnix)} · ${startedAt
+        ? `开始记录 ${beijingStamp(startedAt)}，已积累 ${fmtDuration(nowUnix - startedAt)}`
+        : "尚未开始记录，部署后首个 5 分钟时刻自动开始"}</p></div>
+      <div class="tools"><a href="/admin/monitor">更新监测</a><a class="refresh" href="/admin/etag-log">刷新</a></div>
+    </div>
+${sections}
+    <footer>独立采集：每 5 分钟对全部数据源各发一次 HEAD，只记录不触发同步，与更新监测的采集和数据表完全独立。本页记录每次检查（含失败），更新监测页只记录指纹变化事件；变化标记与本路上一成功指纹比较，首轮基线与检测失败不标记。近 48 小时数据，记录保留 7 天。小时 _IN 检查最近完整小时文件，日文件按 UTC 日期，口径与更新监测一致。</footer>
+  </main>`;
+  return htmlResponse(adminShell("5 分钟记录", false, body));
 }
 
 /* ---------------- API 接口总览 (后台) ----------------
@@ -1389,6 +1647,10 @@ async function handleAdminInner(request, env) {
 
   if (path === "/admin/monitor" && request.method === "GET") {
     return monitorPage(env, now);
+  }
+
+  if (path === "/admin/etag-log" && request.method === "GET") {
+    return etagLogPage(env, now);
   }
 
   if (path === "/admin/storage" && request.method === "GET") {
