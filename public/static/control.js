@@ -11,7 +11,7 @@
   var $ = function (id) { return document.getElementById(id); };
 
   /* 频点位图顺序: 600 iDevType / iFreqSwitchSta、625
-   * iSwitchEmitAsType、628 iFreqSignalEn 共用同一 Bit 序;
+   * iSwitchEmitAsType 共用同一 Bit 序;
    * suffix 为 602 iSwitch* / 603 fAtten* / 604 fDelay* /
    * 739 iFreqInfoReq* 的字段后缀。 */
   var FREQS = [
@@ -45,7 +45,7 @@
     ws: null, ready: false, connecting: false, host: "", localIp: "",
     boundRecv: 9020, loginFrame: "", resendTimer: null, loginAt: 0,
     hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
-    checked: {}, checked628: {}, attenIn: {}, delayIn: {},
+    checked: {}, attenIn: {}, delayIn: {},
     ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null,
     autoLocal: null, config787: {}, configQueryTimer: null, noFlyPoints: [], pendingCfgImport: false, pendingNoFlyImport: false,
   };
@@ -140,7 +140,7 @@
     document.querySelectorAll("[data-need-conn]").forEach(function (n) { n.disabled = !state.ready; });
     $("ctl-connect").disabled = state.ready || state.connecting;
     $("ctl-disconnect").disabled = !state.ready && !state.connecting;
-    renderFreqSwitches(); render628Freqs(); renderAttenDelay();
+    renderFreqSwitches(); renderAttenDelay();
   }
 
   /* ---------- 本地 IP / 配置持久化 (与 B4 页共用同一配置) ---------- */
@@ -626,11 +626,6 @@
     box.textContent = "";
     FREQS.forEach(function (f) { box.appendChild(freqCheckbox(f[1], f[0], state.checked, avail)); });
   }
-  function render628Freqs() {
-    var box = $("ctl-628-freqs"), avail = availableBits(state.hb);
-    box.textContent = "";
-    FREQS.forEach(function (f) { box.appendChild(freqCheckbox(f[1], f[0], state.checked628, avail)); });
-  }
   function currentAttenDelay(suffix) {
     var d = state.hb, info = state.freq789[suffix];
     var atten = FIRST4.indexOf(suffix) >= 0 ? hbNum(d, "fAtten" + suffix) : null;
@@ -683,11 +678,6 @@
       $("ctl-lat").value = hbNum(d, "dbSimuLat");
       $("ctl-alt").value = hbNum(d, "dbSimuAlt");
     }
-    ["dbDevLon", "dbDevLat", "dbDevAlt"].forEach(function (k, i) {
-      var input = $("ctl-628-" + k);
-      var src = ["dbFixLon", "dbFixLat", "dbFixAlt"][i];
-      if (input && !input.value && hbNum(d, src) !== null) input.value = hbNum(d, src);
-    });
     renderFreqSwitches(); renderAttenDelay();
   }
 
@@ -895,8 +885,6 @@
   $("ctl-portable-bitmap").addEventListener("click", send625Bitmap);
   $("ctl-portable-on").addEventListener("click", function () { send625Emit(true); });
   $("ctl-portable-off").addEventListener("click", function () { send625Emit(false); });
-  $("ctl-expel-on").addEventListener("click", function () { send625Emit(true); });
-  $("ctl-expel-off").addEventListener("click", function () { send625Emit(false); });
 
   function sendAttenDelay(kind) {
     var avail = availableBits(state.hb);
@@ -1005,7 +993,6 @@
   });
   $("ctl-702-save").addEventListener("click", function () { if (send("702", { save: 1 })) scheduleConfigQuery(); });
   $("ctl-737-lure").addEventListener("click", function () { queryConfigParams(true); });
-  $("ctl-737-nofly").addEventListener("click", function () { send("737", { iNoFlyParmRequest: 1 }); });
   $("ctl-737-config").addEventListener("click", function () { queryConfigParams(true); });
   $("ctl-query-config").addEventListener("click", function () { queryConfigParams(true); });
   var q736 = $("ctl-query-736"); if (q736) q736.addEventListener("click", function () {
@@ -1183,14 +1170,7 @@
     log("sys", "706 间隔 " + Math.round(interval / 1000) + " s");
   }
 
-  /* 定向驱离 / 便携 */
-  $("ctl-expel-apply").addEventListener("click", function () {
-    var p = needNums([["ctl-expel-angle", "iSwitchHeadingCtrl"], ["ctl-device-heading", "iDeviceHeading"]]);
-    if (!p) return;
-    p.iSwitchSpeedGear = Number($("ctl-expel-speed").value);
-    p.iSwitchPowerGear = Number($("ctl-expel-power").value);
-    send("625", p);
-  });
+  /* 便携 */
   $("ctl-portable-apply").addEventListener("click", function () {
     var p = needNums([["ctl-heading-ctrl", "iSwitchHeadingCtrl"], ["ctl-portable-heading", "iDeviceHeading"]]);
     if (!p) return;
@@ -1226,70 +1206,11 @@
   });
   $("ctl-deny-625").addEventListener("click", function () { send("625", { iSwitchLureCtrl: 4 }); });
 
-  /* 圆周运动 */
+  /* 圆周参数 610（常用参数） */
   $("ctl-610-apply").addEventListener("click", function () {
     var p = needNums([["ctl-cir-radius", "fCirRadius"], ["ctl-cir-cycle", "fCirCycle"]]);
     if (p) { p.iCirRotDir = Number($("ctl-cir-dir").value); send("610", p); }
   });
-  $("ctl-623-apply").addEventListener("click", function () {
-    var p = needNums([["ctl-cir2-lon", "dbCenterLon"], ["ctl-cir2-lat", "dbCenterLat"],
-      ["ctl-cir2-alt", "dbCenterAlt"], ["ctl-cir2-radius", "dbCirRadius"], ["ctl-cir2-cycle", "dbCirCycle"]]);
-    if (p) { p.iCirRotDir = Number($("ctl-cir2-dir").value); send("623", p); }
-  });
-  $("ctl-circle-625").addEventListener("click", function () { send("625", { iSwitchLureCtrl: 2 }); });
-  $("ctl-702-circle").addEventListener("click", function () {
-    send702("Circle Gear Setting", [
-      ["radius", numOf("ctl-cfg-radius")],
-      ["shift_dist", numOf("ctl-cfg-shift-dist")],
-      ["shift_dir", numOf("ctl-cfg-shift-dir")],
-      ["dir", numOf("ctl-cfg-dir")],
-      ["user_alt", numOf("ctl-cfg-user-alt")],
-    ]);
-  });
-
-  /* 定点诱骗 628/629/630 + 702 禁飞区 */
-  var F628 = [
-    ["dbNoFlyLon", "禁飞区经度"], ["dbNoFlyLat", "禁飞区纬度"], ["dbNoFlyAlt", "禁飞区高度 m"],
-    ["dbFLandLon", "迫降地点经度"], ["dbFLandLat", "迫降地点纬度"], ["dbFLandAlt", "迫降地点高度 m"],
-    ["dbDroneLon", "无人机当前经度"], ["dbDroneLat", "无人机当前纬度"], ["dbDroneAlt", "无人机当前高度 m"],
-    ["dbDevLon", "设备部署经度"], ["dbDevLat", "设备部署纬度"], ["dbDevAlt", "设备部署高度 m"],
-    ["dbDist", "激活迫降距离 m"], ["fSpeed", "驱离速度 m/s"],
-  ];
-  (function render628Form() {
-    var box = $("ctl-628-form");
-    F628.forEach(function (f) {
-      var label = document.createElement("label");
-      label.className = "field";
-      var span = document.createElement("span");
-      span.textContent = f[1] + "（628 " + f[0] + "）";
-      var input = document.createElement("input");
-      input.type = "number"; input.step = "any"; input.id = "ctl-628-" + f[0];
-      if (f[0] === "dbDist") input.value = "10";
-      if (f[0] === "fSpeed") input.value = "10";
-      label.appendChild(span); label.appendChild(input);
-      box.appendChild(label);
-    });
-  })();
-  $("ctl-628-apply").addEventListener("click", function () {
-    var p = needNums(F628.map(function (f) { return ["ctl-628-" + f[0], f[0]]; }));
-    if (!p) return;
-    p.iFpdeFuncEn = 1;
-    p.iFreqSignalEn = checkedBitmap(state.checked628);
-    send("628", p, "确认开启定点诱捕（628）？将按所填禁飞区/迫降/无人机位置与频点位图 " + p.iFreqSignalEn + " 生效。");
-  });
-  $("ctl-629-apply").addEventListener("click", function () {
-    var p = needNums([["ctl-628-dbDroneLon", "dbDroneLon"], ["ctl-628-dbDroneLat", "dbDroneLat"],
-      ["ctl-628-dbDroneAlt", "dbDroneAlt"]]);
-    if (p) send("629", p);
-  });
-  $("ctl-630-apply").addEventListener("click", function () { send("630", { iFreeMode: 1 }); });
-  function noFly(sign) {
-    var lon = numOf("ctl-nofly-lon"), lat = numOf("ctl-nofly-lat"), alt = numOf("ctl-nofly-alt");
-    if (lon === null || lat === null || alt === null) { log("err", "未发送 702 禁飞区：经纬高须填全"); return; }
-    send("702", { "No Fly Spot List": "[" + lon + ", " + lat + ", " + alt + "]" + sign });
-  }
-  $("ctl-nofly-add").addEventListener("click", function () { noFly("+"); });
-  $("ctl-nofly-del").addEventListener("click", function () { noFly("-"); });
 
   /* 位置地图: 本地经纬度示意, 无在线瓦片 */
   function mapCenter() {
@@ -1459,9 +1380,6 @@
       send("625",{iSwitchLureCtrl:Number(btn.dataset.lure)});
     });
   });
-  $("ctl-expel-mode-btn").addEventListener("click", function(){
-    document.querySelector('[data-tab="expel"]').click();
-  });
   var GEAR_NAME=["一档","二档","三档","四档","五档"];
   document.querySelectorAll("[data-gear]").forEach(function(btn){
     btn.addEventListener("click", function(){
@@ -1566,11 +1484,6 @@
         el.textContent = cfgFmt(state.config787[key]) + (kind === "speed" ? "m/s" : "dB");
     });
     refillRangeInputs();
-    [["ctl-cfg-radius", "radius"], ["ctl-cfg-shift-dist", "shift_dist"],
-     ["ctl-cfg-shift-dir", "shift_dir"], ["ctl-cfg-dir", "dir"],
-     ["ctl-cfg-user-alt", "user_alt"]].forEach(function (f) {
-      if (j[f[1]] !== undefined) $(f[0]).value = cfgFmt(j[f[1]]);
-    });
     // 档位值更新后刷新当前选中档位显示 (选中档位本身来自 786)
     applyGearSelection($("ctl-speed-gear").value, $("ctl-power-gear").value);
     document.querySelectorAll("[data-cfg-cur]").forEach(function (el) {
