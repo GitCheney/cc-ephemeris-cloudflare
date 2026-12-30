@@ -25,6 +25,17 @@
     ["GLO-L2OC", "GLOL2OC"], ["GPS-L1P", "GPSL1P"], ["GPS-L2P", "GPSL2P"],
   ];
   var FIRST4 = ["L1", "B1I", "G1", "E1"]; // 600 内含明细的 4 个 1 频点
+  /* 603/604 下拉分组 (与 602 预设按钮同定义): 1.5G/1.2G/四频点 */
+  var FREQ_GROUPS = {
+    G15: ["L1","B1I","G1","E1","B1C","L1C","QZSSL1CA","QZSSL1C","NAVICL1"],
+    G12: ["L2","G2","B3I","E5A","E5B","B2I","B2A","B2B","NAVICL5","QZSSL2C","QZSSL5"],
+    FOUR: ["L1","B1I","G1","E1"],
+  };
+  function freqInSel(sel, suffix) {
+    if (sel === "ALL") return true;
+    if (FREQ_GROUPS[sel]) return FREQ_GROUPS[sel].indexOf(suffix) >= 0;
+    return sel === suffix;
+  }
   var SYS_STA = { 0: "初始化完成", 1: "设备准备中", 2: "设备准备就绪", 3: "发射中，未进入整点授时", 4: "预留", 5: "发射中，进入整点授时" };
   var OCXO_STA = { 0: "预热", 1: "失锁", 2: "跟踪", 3: "锁定", 4: "保持" };
   var EMIT_BITS = [[0, "诱骗"], [1, "干扰"], [2, "单载波"], [7, "自适应检测关闭发射"]];
@@ -416,6 +427,13 @@
     setText("ctl-dev-lon", hbNum(d,"dbFixLon")===null?"—":fmtNum(hbNum(d,"dbFixLon"))+"°");
     setText("ctl-dev-alt", hbNum(d,"dbFixAlt")===null?"—":fmtNum(hbNum(d,"dbFixAlt"))+" m");
     setText("ctl-info-time", d ? (parseSTime(d.sTime)||hbRaw(d,"sTime")) : "—");
+    setText("ctl-info-precision", hbNum(d,"fTimeAccur")===null?"—":fmtNum(hbNum(d,"fTimeAccur"))+" ns");
+    var posInput = $("ctl-pos-input");
+    if (d && !(posInput && posInput.checked)) {
+      if (hbNum(d,"dbSimuLat")!==null) $("ctl-lat").value = hbNum(d,"dbSimuLat");
+      if (hbNum(d,"dbSimuLon")!==null) $("ctl-lon").value = hbNum(d,"dbSimuLon");
+      if (hbNum(d,"dbSimuAlt")!==null) $("ctl-alt").value = hbNum(d,"dbSimuAlt");
+    }
     setText("ctl-info-temp", hbNum(d,"fEnvTemp")===null?"—":fmtNum(hbNum(d,"fEnvTemp"))+" ℃");
     setText("ctl-info-ocxo", d ? (OCXO_STA[hbNum(d,"iOcxoSta")]||hbRaw(d,"iOcxoSta")) : "—");
     setText("ctl-info-sync", !d||tsBit(d,3)===null?"—":tsBit(d,3)?"异常":"同步");
@@ -424,11 +442,13 @@
     setText("ctl-cur-init-head", fmtNum(hbNum(d,"fInitSpeedHead"))+"°");
     setText("ctl-cur-cir", fmtNum(hbNum(d,"fCirRadius"))+" m");
     setText("ctl-cur-cycle", fmtNum(hbNum(d,"fCirCycle"))+" s");
-    var mean = function (kind) { var vals=[]; FREQS.forEach(function(f){ if(avail&&!avail[f[1]])return; var c=currentAttenDelay(f[1]); var v=kind==="atten"?c.atten:c.delay; if(v!==null)vals.push(v); });
-      return vals.length ? (vals.reduce(function(a,b){return a+b;},0)/vals.length) : null; };
-    var ma=mean("atten"), md=mean("delay");
-    setText("ctl-atten-mean", (availCount===null?"":onCount+"/"+availCount+"频点")+"均值 "+(ma===null?"—":ma.toFixed(2))+" dB");
-    setText("ctl-delay-mean", (availCount===null?"":onCount+"/"+availCount+"频点")+"均值 "+(md===null?"—":md.toFixed(3))+" ns");
+    var meanInfo = function (kind, selId) { var sel=$(selId)?$(selId).value:"ALL", vals=[], tot=0, onN=0;
+      FREQS.forEach(function(f){ if(avail&&!avail[f[1]])return; if(!freqInSel(sel,f[1]))return; tot++; if(on[f[1]])onN++;
+        var c=currentAttenDelay(f[1]); var v=kind==="atten"?c.atten:c.delay; if(v!==null)vals.push(v); });
+      return { mean: vals.length ? (vals.reduce(function(a,b){return a+b;},0)/vals.length) : null, tot: tot, onN: onN }; };
+    var ma=meanInfo("atten","ctl-atten-freq"), md=meanInfo("delay","ctl-delay-freq");
+    setText("ctl-atten-mean", (availCount===null?"":ma.onN+"/"+ma.tot+"频点")+"均值 "+(ma.mean===null?"—":ma.mean.toFixed(2))+" dB");
+    setText("ctl-delay-mean", (availCount===null?"":md.onN+"/"+md.tot+"频点")+"均值 "+(md.mean===null?"—":md.mean.toFixed(3))+" ns");
     if (emitLabels.length && !state.emitSince) state.emitSince = Date.now();
     if (!emitLabels.length) state.emitSince = 0;
     var emitSec = state.emitSince ? Math.floor((Date.now()-state.emitSince)/1000) : 0;
@@ -437,6 +457,7 @@
     setText("ctl-p-recv", !d?"—":prnTotal>0?"锁定且星历充足":"星历不足");
     setText("ctl-p-warn", !d||tsBit(d,7)===null?"—":tsBit(d,7)?"未检测到天线":"设备正常");
     setText("ctl-p-run", sysSta===null?"—":(SYS_STA[sysSta]||sysSta));
+    renderEmitButtons(on, avail);
   }
   function renderKv(box, pairs) {
     box.textContent = "";
@@ -594,7 +615,7 @@
 
   var HB_KEYS = ["iSysSta", "sTime", "sDevNum", "iDevType", "sARMVer", "sFPGAVer",
     "sHWVer", "iFreqSwitchSta", "iSysRunTime", "iProtocol", "fEnvTemp",
-    "sTsSyncSta", "dbFixLon", "dbFixLat", "dbFixAlt", "iOcxoSta", "iEmitMode",
+    "sTsSyncSta", "dbFixLon", "dbFixLat", "dbFixAlt", "iOcxoSta", "fTimeAccur", "iEmitMode",
     "iDecepMode", "iPASwitch", "dbSimuLon", "dbSimuLat", "dbSimuAlt",
     "iAutoTimingSw", "iAutoTranSw", "iAntSup", "iGnssRecv", "iGnssScreenSw",
     "sWorkStaL1", "sWorkStaB1I", "sWorkStaG1", "sWorkStaE1",
@@ -740,7 +761,7 @@
       var qStore = kind === "603" ? state.attenIn : state.delayIn;
       FREQS.forEach(function (f) {
         if (avail && !avail[f[1]]) return;
-        if (qFreq === "ALL" || qFreq === f[1]) qStore[f[1]] = qVal;
+        if (freqInSel(qFreq, f[1])) qStore[f[1]] = qVal;
       });
       renderAttenDelay();
     }
@@ -1083,24 +1104,51 @@
     four: ["L1","B1I","G1","E1"],
   };
   ["ctl-atten-freq","ctl-delay-freq"].forEach(function(id){
-    var sel=$(id); FREQS.forEach(function(f){ var o=document.createElement("option"); o.value=f[1]; o.textContent=f[0]; sel.appendChild(o); });
+    var sel=$(id);
+    [["G15","1.5G"],["G12","1.2G"],["FOUR","四频点"]].forEach(function(g){
+      var o=document.createElement("option"); o.value=g[0]; o.textContent=g[1]; sel.appendChild(o); });
+    FREQS.forEach(function(f){ var o=document.createElement("option"); o.value=f[1]; o.textContent=f[0]; sel.appendChild(o); });
+    sel.addEventListener("change", function(){ renderStatus(); });
   });
+  /* 发射状态以 600 iFreqSwitchSta 为准: 预设内可用频点全开=开启(绿) */
+  function presetOn(kind, on, avail){
+    if (kind==="any") return Object.keys(on).length>0;
+    var list = kind==="all" ? FREQS.map(function(f){return f[1];}) : (PRESETS[kind]||[]);
+    var targets=list.filter(function(x){return !avail||avail[x];});
+    return targets.length>0 && targets.every(function(x){return on[x];});
+  }
+  function renderEmitButtons(on, avail){
+    document.querySelectorAll("[data-preset]").forEach(function(btn){
+      btn.classList.toggle("is-emitting", presetOn(btn.dataset.preset, on, avail));
+    });
+    var any=$("ctl-preset-any");
+    if (any) any.classList.toggle("is-emitting", presetOn("any", on, avail));
+  }
   document.querySelectorAll("[data-preset]").forEach(function(btn){
     btn.addEventListener("click", function(){
-      var kind=btn.dataset.preset, avail=availableBits(state.hb);
+      var kind=btn.dataset.preset, avail=availableBits(state.hb), on=onBits(state.hb);
+      if (presetOn(kind,on,avail)) { /* 已开启再按=关闭, 不确认 */
+        if (kind==="all") { send("602",{iWorkMode:workMode(),iSwitch:0}); return; }
+        var off={iWorkMode:workMode()};
+        (PRESETS[kind]||[]).forEach(function(x){ if(!avail||avail[x]){ off["iSwitch"+x]=0; state.checked[x]=false; } });
+        renderFreqSwitches(); send("602",off); return;
+      }
       if (kind==="all") { send("602",{iWorkMode:workMode(),iSwitch:1},"确认全频点打开发射（602）？"); return; }
       var list=PRESETS[kind]||[], payload={iWorkMode:workMode()}, names=[];
       FREQS.forEach(function(f){
         if (avail && !avail[f[1]]) return;
-        var on=list.indexOf(f[1])>=0;
-        state.checked[f[1]]=on; payload["iSwitch"+f[1]]=on?1:0;
-        if(on) names.push(f[0]);
+        var en=list.indexOf(f[1])>=0;
+        state.checked[f[1]]=en; payload["iSwitch"+f[1]]=en?1:0;
+        if(en) names.push(f[0]);
       });
       renderFreqSwitches();
       send("602",payload,"确认按预设频点发射（602）？开启："+names.join("、"));
     });
   });
   $("ctl-preset-any").addEventListener("click", function(){
+    if (presetOn("any",onBits(state.hb),availableBits(state.hb))) {
+      send("602",{iWorkMode:workMode(),iSwitch:0}); return;
+    }
     var d=$("ctl-any-freq"); d.open=!d.open;
   });
   document.querySelectorAll("[data-quick-sw]").forEach(function(cb){
@@ -1118,6 +1166,9 @@
   $("ctl-time-set").addEventListener("click", function(){ $("ctl-time-apply").click(); });
   $("ctl-filecfg-check").addEventListener("change", function(){
     send("702",{Config:"[file_cfg_sw = "+(this.checked?1:0)+"]"});
+  });
+  $("ctl-pos-input").addEventListener("change", function(){
+    if(!this.checked) renderStatus();
   });
   $("ctl-syncloc-check").addEventListener("change", function(){
     if(this.checked) fillPos("dbFix");
