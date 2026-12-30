@@ -173,6 +173,14 @@ ok(ctlHtml.includes('<option value="line" selected>直线角度</option><option 
   ctlJs.includes('send("743", {})') && ctlJs.includes('parsed.code === "793"') && ctlJs.includes('parsed.code === "754"') &&
   ctlJs.includes("applySportState") && ctlJs.includes("sportPending"),
   "新运动模式勾选一帧带开关加模式参数开启取消关闭600与793真实状态回填");
+ok(ctlHtml.includes('id="ctl-map-source"') && ctlHtml.includes('id="ctl-map-follow"') &&
+  ctlHtml.includes('id="ctl-map-track-clear"') && ctlHtml.includes('id="ctl-map-attr"') &&
+  ctlJs.includes("MAP_SOURCES") && ctlJs.includes("webrd0") && ctlJs.includes("tile.openstreetmap.org") &&
+  ctlJs.includes("wgsToGcj") && ctlJs.includes("gcjToWgs") && ctlJs.includes("recordTrack") &&
+  ctlJs.includes("mapState.track.length > 2000") && ctlJs.includes("dbFixLon") && ctlJs.includes("dbSimuLon") &&
+  ctlJs.includes("haversineM") && ctlJs.includes("simuSpeedText") && ctlJs.includes("km/h") &&
+  ctlJs.includes("已回填 601 输入"),
+  "位置地图免费瓦片高德OSM-CARTO双标记轨迹限长点击回填601模拟速度经纬推算");
 const opticsCss = readFileSync(pub("/static/optics.css"), "utf8");
 ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::-webkit-scrollbar"),
   "侧边栏无滚动条");
