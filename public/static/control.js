@@ -1604,14 +1604,14 @@
      默认高德瓦片国内直连快, 为 GCJ-02 坐标系, 显示前 WGS84->GCJ02, 点击回填反算;
      OSM/CARTO 为 WGS84 直显, 国内可能慢/不通; 瓦片失败自动保留经纬网格示意。 */
   var MAP_SOURCES = {
-    amap: { name: "高德", gcj: true, attr: "© 高德地图",
+    amap: { name: "高德", gcj: true,
       url: function (z, x, y) { return "https://webrd0" + (1 + (x + y) % 4) +
         ".is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=" + x + "&y=" + y + "&z=" + z; } },
-    osm: { name: "OSM", gcj: false, attr: "© OpenStreetMap contributors",
+    osm: { name: "OSM", gcj: false,
       url: function (z, x, y) { return "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png"; } },
-    carto: { name: "CARTO", gcj: false, attr: "© OpenStreetMap contributors © CARTO",
+    carto: { name: "CARTO", gcj: false,
       url: function (z, x, y) { return "https://basemaps.cartocdn.com/light_all/" + z + "/" + x + "/" + y + ".png"; } },
-    none: { name: "示意", gcj: false, attr: "", url: null },
+    none: { name: "示意", gcj: false, url: null },
   };
   var mapState = { lon: null, lat: null, zoom: 15, source: "amap", follow: true,
     track: [], tiles: {}, tileFail: 0, drag: null, moved: false, speed: null, speedAt: 0 };
@@ -1820,8 +1820,6 @@
     var note = $("ctl-map-note");
     if (note) note.textContent = src.name + " z" + zoom + " · 模拟速度 " + simuSpeedText() + " · 轨迹 " + mapState.track.length + " 点" +
       (mapState.tileFail ? " · 瓦片失败 " + mapState.tileFail + "（可切换图源）" : "");
-    var attr = $("ctl-map-attr");
-    if (attr) attr.textContent = src.attr;
   }
   (function initMap() {
     var sel = $("ctl-map-source");

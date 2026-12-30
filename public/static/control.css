@@ -101,6 +101,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #ctl-map-canvas:active{cursor:grabbing}
 .ctl-map-bar{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap}
 .ctl-map-bar .ctl-note{margin:0}
+.ctl-map-bar .ctl-map-zoom{flex:0 0 22px;width:22px;min-width:22px;height:22px;min-height:22px;padding:0;font-size:13px;line-height:1;border-radius:6px}
 .ctl-log{max-height:220px;overflow-y:auto;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.6}
 .ctl-log div{border-bottom:1px dashed var(--line);padding:1px 0;overflow-wrap:anywhere}
 .ctl-log .is-tx{color:#1677ff}.ctl-log .is-err{color:var(--bad)}.ctl-log .is-sys{color:var(--muted)}
