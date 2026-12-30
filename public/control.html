@@ -20,7 +20,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css?v=20261227">
 <link rel="stylesheet" href="/static/optics.css?v=20261230c">
-<link rel="stylesheet" href="/static/control.css?v=20261230zr">
+<link rel="stylesheet" href="/static/control.css?v=20261230zs">
 </head>
 <body class="control-page">
   <aside class="sidebar">
@@ -61,6 +61,7 @@
         <button class="btn ctl-btn-blue" type="button" id="ctl-connect">连接</button>
         <button class="btn-ghost" type="button" id="ctl-disconnect" disabled>断开</button>
         <button class="btn-ghost ctl-danger" type="button" data-need-conn id="ctl-reboot-top" disabled>重启</button>
+        <label class="ctl-check" title="勾选后每次操作先弹窗显示将发送的指令，确认再发送"><input type="checkbox" id="ctl-show-cmd"> 指令显示</label>
         <span class="ctl-dev-info" id="ctl-dev-info"><span class="ctl-dev-item is-none"><span class="ctl-dev-dot"></span>SN —</span><span class="ctl-dev-item is-none"><span class="ctl-dev-dot"></span>ARM —</span><span class="ctl-dev-item is-none"><span class="ctl-dev-dot"></span>FPGA —</span><span class="ctl-dev-item">授权</span><span class="ctl-dev-item is-none"><span class="ctl-dev-dot"></span>ARM —</span><span class="ctl-dev-item is-none"><span class="ctl-dev-dot"></span>FPGA —</span></span>
         <span class="ctl-search-results" id="ctl-search-results"></span>
         <input id="ctl-port" type="hidden" value="9099">
@@ -430,6 +431,6 @@
       </section>
     </main>
   </div>
-<script src="/static/control.js?v=20261230zr"></script>
+<script src="/static/control.js?v=20261230zs"></script>
 </body>
 </html>
