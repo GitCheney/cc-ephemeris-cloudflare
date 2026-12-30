@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GNSS 广播星历 API 接口｜有效星历 JSON 与 B4 星历加注帧 - CC广播星历服务</title>
-<meta name="description" content="CC广播星历服务公开 API：免费免鉴权获取 GPS、北斗BDS、Galileo、GLONASS、QZSS 与 NavIC 有效星历 JSON，以及 GPS、北斗、GLONASS、Galileo 的 B4 星历加注帧，数据每 18 分钟更新，支持跨域调用。">
+<meta name="description" content="CC广播星历服务公开 API：免费免鉴权获取 GPS、北斗BDS、Galileo、GLONASS、QZSS 与 NavIC 有效星历 JSON，以及 GPS、北斗、GLONASS、Galileo 的 B4 星历加注帧，源站更新后自动同步，支持跨域调用。">
 <meta name="keywords" content="GNSS API,广播星历 API,有效星历 JSON,星历接口,GPS星历下载,北斗星历,B4加注帧,AGNSS">
 <meta name="robots" content="index,follow">
 <link rel="canonical" href="https://eph.bot-chat.eu.org/api-docs">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="CC广播星历服务">
 <meta property="og:title" content="GNSS 广播星历 API 接口｜有效星历 JSON 与 B4 星历加注帧 - CC广播星历服务">
-<meta property="og:description" content="免费免鉴权 GNSS 广播星历 API：六系统有效星历 JSON 与 B4 星历加注帧，数据每 18 分钟更新。">
+<meta property="og:description" content="免费免鉴权 GNSS 广播星历 API：六系统有效星历 JSON 与 B4 星历加注帧，源站更新后自动同步。">
 <meta property="og:url" content="https://eph.bot-chat.eu.org/api-docs">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="GNSS 广播星历 API 接口文档 - CC广播星历服务">
-<meta name="twitter:description" content="免费免鉴权 GNSS 广播星历 API：六系统有效星历 JSON 与 B4 星历加注帧，数据每 18 分钟更新。">
+<meta name="twitter:description" content="免费免鉴权 GNSS 广播星历 API：六系统有效星历 JSON 与 B4 星历加注帧，源站更新后自动同步。">
 <script src="/static/theme.js?v=202612180045"></script>
 <script src="/static/cf-shim.js?v=20261228cf4"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
@@ -86,7 +86,7 @@
       <section class="api-intro">
         <p class="kicker">DEVELOPER / API</p>
         <h1>API 接口</h1>
-        <p>基础地址 <code>https://eph.bot-chat.eu.org</code>。公开接口两组：有效星历 JSON 与 B4 星历加注帧，免鉴权、支持跨域（CORS <code>*</code>），数据每 18 分钟同步更新，响应缓存 60 秒。点「打开」查看示例响应，点「复制」复制完整接口地址。</p>
+        <p>基础地址 <code>https://eph.bot-chat.eu.org</code>。公开接口两组：有效星历 JSON 与 B4 星历加注帧，免鉴权、支持跨域（CORS <code>*</code>），源站更新后自动同步，响应缓存 60 秒。点「打开」查看示例响应，点「复制」复制完整接口地址。</p>
       </section>
 
 
@@ -151,7 +151,7 @@
       <section class="glass api-note" aria-label="使用说明">
         <h2>使用说明</h2>
         <ul>
-          <li>数据来源 IGS 网络广播星历，每 18 分钟同步一次；响应缓存 60 秒，建议调用间隔不小于 1 分钟，取全量优先用 <code>/valid/all.json</code>。</li>
+          <li>数据来源 IGS 网络广播星历，每 15 分钟同步一次；响应缓存 60 秒，建议调用间隔不小于 1 分钟，取全量优先用 <code>/valid/all.json</code>。</li>
           <li>有效星历只按历元时效判定，不去除健康标志非 0 的记录；<code>health</code> 为原始标志值，定位使用前请自行过滤。</li>
           <li>错误响应为 JSON <code>{"detail": "..."}</code>：404 路径不存在，503 数据尚未生成或快照过期。</li>
         </ul>
