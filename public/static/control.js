@@ -1770,17 +1770,18 @@
       return [px[0] - originX, px[1] - originY];
     }
     if (mapState.track.length > 1) {
-      ctx.strokeStyle = "#cf222e"; ctx.lineWidth = 2.5; ctx.beginPath();
+      /* 轨迹纯红折线: 缩小地图时仍能看到红线 */
+      ctx.strokeStyle = "#ff0000"; ctx.lineWidth = 3; ctx.beginPath();
       mapState.track.forEach(function (pt, i) {
         var xy = xyOf(pt[0], pt[1]);
         if (i === 0) ctx.moveTo(xy[0], xy[1]); else ctx.lineTo(xy[0], xy[1]);
       });
       ctx.stroke(); ctx.lineWidth = 1;
-      /* 轨迹按点标记: 每点画半径 6px 红色圆点 + 白描边, 确保可见 */
+      /* 轨迹按点标记: 每点画半径 6px 完全红色圆点, 无白描边 */
       mapState.track.forEach(function (pt) {
         var xy = xyOf(pt[0], pt[1]);
-        ctx.fillStyle = "#cf222e"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(xy[0], xy[1], 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "#ff0000";
+        ctx.beginPath(); ctx.arc(xy[0], xy[1], 6, 0, Math.PI * 2); ctx.fill();
       });
       ctx.lineWidth = 1;
     }
@@ -1799,11 +1800,18 @@
       var xy = xyOf(pt[1], pt[2]);
       ctx.fillStyle = pt[3]; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(xy[0], xy[1], 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      var label = pt[0] + " " + pt[1].toFixed(6) + ", " + pt[2].toFixed(6) +
-        (pt[0] === "模拟位置" ? " · " + simuSpeedText() : "");
+      /* 模拟位置两行: 经度,纬度，高度 / 速度; 其余标记一行 */
+      var lines = pt[0] === "模拟位置"
+        ? [pt[0] + " " + pt[1].toFixed(6) + "," + pt[2].toFixed(6) + "，" + fmtNum(hbNum(state.hb, "dbSimuAlt")),
+           simuSpeedText()]
+        : [pt[0] + " " + pt[1].toFixed(6) + ", " + pt[2].toFixed(6)];
       ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.85)";
-      ctx.strokeText(label, xy[0] + 11, xy[1] + 4);
-      ctx.fillText(label, xy[0] + 11, xy[1] + 4); ctx.lineWidth = 1;
+      lines.forEach(function (label, li) {
+        var ly = xy[1] + (lines.length > 1 ? -2 + li * 15 : 4);
+        ctx.strokeText(label, xy[0] + 11, ly);
+        ctx.fillText(label, xy[0] + 11, ly);
+      });
+      ctx.lineWidth = 1;
     });
     var note = $("ctl-map-note");
     if (note) note.textContent = src.name + " z" + zoom + " · 模拟速度 " + simuSpeedText() + " · 轨迹 " + mapState.track.length + " 点" +
