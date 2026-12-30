@@ -237,7 +237,17 @@ ok(ctlJs.includes("visibilitychange"), "发射计时回前台刷新");
 ok(ctlJs.includes("state.pendingNoFlyImport = true; // 787"), "查询禁飞区回包填入文本框");
 ok(ctlJs.includes("listEl.value === prevNoFly"), "禁飞区查询显示不覆盖用户编辑");
 ok(ctlHtml.includes('id="ctl-reboot-top"') && ctlJs.includes('$("ctl-reboot-top").addEventListener("click", reboot605)') && ctlJs.includes('send("605", { sReboot: "REBOOT" }'), "断开旁重启按钮605确认未连接禁用");
-ok(ctlHtml.includes('id="ctl-show-cmd"') && !ctlHtml.includes('id="ctl-show-cmd" checked') && ctlJs.includes("ctl-show-cmd") && ctlJs.includes("将发送指令") && ctlJs.includes("silent: true") && ctlJs.includes("if (showCmd && !(opts && opts.silent)") && !ctlJs.includes("if (confirmMsg &&"), "指令显示默认不勾选直接发送无弹窗勾选才弹窗确认自动帧不弹窗");
+ok(ctlHtml.includes('id="ctl-show-cmd"') && !ctlHtml.includes('id="ctl-show-cmd" checked') && ctlJs.includes("ctl-show-cmd") && ctlJs.includes("将发送指令") && ctlJs.includes("silent: true") && ctlJs.includes("if ((showCmd || (opts && opts.forceConfirm)) && !(opts && opts.silent)") && !ctlJs.includes("if (confirmMsg &&"), "指令显示默认不勾选直接发送无弹窗勾选才弹窗确认自动帧不弹窗重启除外");
+ok(ctlJs.includes("{ forceConfirm: true }") && ctlJs.includes("重启强行确认") &&
+  ctlJs.includes("重启期间心跳与发射将中断"), "重启605无论勾选与否强行弹窗显示指令确认取消不发送");
+ok(ctlJs.includes("function checkHeartbeatTimeout()") && ctlJs.includes("Date.now() - ref <= 6000") &&
+  ctlJs.includes("function clearDeviceData()") && ctlJs.includes("心跳超时") &&
+  ctlJs.includes("state.hb = null") && ctlJs.includes("state.freq789 = {}") &&
+  ctlJs.includes("state.devInfo = {}") && ctlJs.includes("state.emitSince = 0") &&
+  ctlJs.includes("if (state.hbTimedOut) return; // 超时清空后非 600 回包不回填") &&
+  ctlJs.includes("600 心跳已恢复，重新填充页面数据") &&
+  ctlJs.includes("checkHeartbeatTimeout(); // 6 秒无 600 清空页面数据"),
+  "600心跳超时6秒清空页面数据显示心跳超时非600不回填恢复重新填充");
 ok(ctlJs.includes("send701(true)") && ctlJs.includes("send701(false)") && ctlJs.includes("manual ? null : { silent: true }") && ctlJs.includes('sendRawFrame(buildFrame("736"') && ctlJs.includes('sendRawFrame(buildFrame("739"') && ctlJs.includes("sendRawFrame(cur.frame)"), "所有循环帧不参与指令显示701垂直736739星历加注禁飞区自动复查");
 ok(ctlHtml.includes('class="ctl-conn-main"') && readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-conn-main{display:flex;flex-wrap:nowrap") && readFileSync(pub("/static/control.css"), "utf8").includes("overflow-x:auto;scrollbar-width:thin;padding-bottom:2px"), "连接行与SN一行不换行窄屏横滑搜索下一行");
 ok(ctlHtml.includes("ARM — 未知") && ctlHtml.includes("FPGA — 未知") && ctlJs.includes('verAuth("ARM", d.arm, d.authA)') && ctlJs.includes('verAuth("FPGA", d.fpga, d.authF)') && ctlJs.includes('"已授权"') && ctlJs.includes('"未授权"') && ctlJs.includes('"未知"') && ctlJs.includes('"is-auth"') && ctlJs.includes('"is-unauth"'), "ARM与FPGA版本加授权状态合并显示已授权绿未授权红未知灰");
