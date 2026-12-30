@@ -73,3 +73,26 @@ if (splits.length) {
     for (const st of splits) ro.observe(st.wrap);
   }
 }
+
+/* 每个系统标题行点击折叠/展开表格: 折叠按钮只包标题左侧,
+ * 查看 JSON / B4-JSON 链接在按钮外, 点击链接不触发折叠。
+ * 折叠状态存 localStorage 刷新后保持; 折叠时表格隐藏不参与两栏
+ * 计算, 展开后 schedule() 重跑布局恢复两栏。 */
+const COLLAPSED_KEY = 'valid-collapsed-systems';
+for (const section of document.querySelectorAll('.results[data-sys]')) {
+  const btn = section.querySelector('.results-toggle');
+  if (!btn) continue;
+  btn.addEventListener('click', () => {
+    const collapsed = section.classList.toggle('is-collapsed');
+    btn.setAttribute('aria-expanded', String(!collapsed));
+    btn.title = `${collapsed ? '展开' : '折叠'} ${btn.querySelector('h2')?.textContent || section.dataset.sys}`;
+    try {
+      const arr = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]');
+      const set = new Set(Array.isArray(arr) ? arr : []);
+      if (collapsed) set.add(section.dataset.sys);
+      else set.delete(section.dataset.sys);
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...set]));
+    } catch { /* localStorage 不可用时仅本次折叠 */ }
+    if (!collapsed) schedule();
+  });
+}

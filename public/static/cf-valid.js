@@ -8,6 +8,16 @@ const B4_SYS = { GPS: 'b4_gps', BDS: 'b4_bds', GLO: 'b4_glo', GAL: 'b4_gal' };
 /* 六个系统全部内部拆左右两栏(含颗数少的 QZSS/NavIC, 左右各半) */
 const SPLIT_SYS = new Set(['GPS', 'BDS', 'GAL', 'GLO', 'QZSS', 'NAVIC']);
 
+/* 每个系统可折叠, 折叠状态存 localStorage 刷新后保持(默认展开);
+ * 渲染时直接带上折叠类避免先展开闪一下, 点击切换由 valid.js 处理 */
+const COLLAPSED_KEY = 'valid-collapsed-systems';
+function collapsedSystems() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]');
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch { return new Set(); }
+}
+
 const esc = (v) => String(v ?? '—').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
@@ -76,15 +86,19 @@ function sectionHtml(sys, items) {
     beijing(it.epoch_utc).slice(0, 10) === beijing(items[0].epoch_utc).slice(0, 10)
     && beijingIso(it.last_seen_at).slice(0, 10) === beijingIso(items[0].last_seen_at).slice(0, 10));
   const b4 = B4_SYS[sys];
-  return `<section class="glass results" aria-label="${esc(sys)}">
+  const collapsed = collapsedSystems().has(sys);
+  return `<section class="glass results${collapsed ? ' is-collapsed' : ''}" data-sys="${esc(sys)}" aria-label="${esc(sys)}">
     <div class="results-head">
-      <i class="sys-dot" style="--c:${COLORS[sys] || '#8b949e'}"></i>
-      <h2>${esc(NAMES[sys] || sys)}</h2>
-      <span class="results-count">${items.length} 颗</span>
+      <button type="button" class="results-toggle" aria-expanded="${collapsed ? 'false' : 'true'}" aria-controls="valid-table-${esc(sys)}" title="${collapsed ? '展开' : '折叠'} ${esc(NAMES[sys] || sys)}">
+        <span class="results-arrow" aria-hidden="true"></span>
+        <i class="sys-dot" style="--c:${COLORS[sys] || '#8b949e'}"></i>
+        <h2>${esc(NAMES[sys] || sys)}</h2>
+        <span class="results-count">${items.length} 颗</span>
+      </button>
       <a class="results-json results-json--push" href="/valid/${sys.toLowerCase()}.json" target="_blank" rel="noopener">查看 JSON</a>
       ${b4 ? `<a class="results-json" href="/api/v1/${b4}" target="_blank" rel="noopener">B4-JSON</a>` : ''}
     </div>
-    <div class="split" data-cols="1" data-split="${SPLIT_SYS.has(sys) ? 1 : 0}" data-same-day="${sameDay ? 1 : 0}">
+    <div class="split" id="valid-table-${esc(sys)}" data-cols="1" data-split="${SPLIT_SYS.has(sys) ? 1 : 0}" data-same-day="${sameDay ? 1 : 0}">
       <div class="tbl">
         <table>
           <thead><tr><th scope="col">卫星</th><th scope="col">PRN</th><th scope="col">历元<span class="th-sub">北京时间 UTC+8</span></th><th scope="col">龄期</th><th scope="col">${sys === 'GLO' ? 'N4 / Nt · tb' : '周 / 周内秒'}</th><th scope="col" title="GPS/BDS/GAL/QZSS/NavIC 为 IODE（星历数据版本号）；GLONASS 没有 IODE，此列显示频分载波频点号 k">IODE</th><th scope="col">数据源</th><th scope="col">接收时间<span class="th-sub">北京时间 UTC+8</span></th></tr></thead>
@@ -117,7 +131,7 @@ async function main() {
       ? grouped.map(([sys, items]) => sectionHtml(sys, items)).join('')
       : '<p class="glass panel card-note">暂无有效星历，请等待下一次同步。</p>';
     // 表格渲染完再加载原版双栏布局逻辑 (它在加载时扫描 .split)
-    await import('./valid.js?v=20261231d');
+    await import('./valid.js?v=20261231e');
   } catch (e) {
     mainEl.innerHTML = `<p class="glass panel card-note">加载失败：${esc(e.message)}，请稍后刷新。</p>`;
   }
