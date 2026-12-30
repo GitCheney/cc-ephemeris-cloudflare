@@ -170,7 +170,7 @@ ok(ctlHtml.includes("初速方向") && ctlHtml.includes("圆周方向") && ctlHt
   "新运动模式行显示初速度方向fInitSpeedHead与圆周方向iCirRotDir真实回填无数据—");
 ok(ctlHtml.includes('<option value="line" selected>直线角度</option><option value="circle">圆周方向</option>') &&
   ctlJs.includes("payload.iCircleMoveDir") && ctlJs.includes("payload.fHeadMoveAngle = angle") &&
-  ctlJs.includes('send("743", {})') && ctlJs.includes('parsed.code === "793"') && ctlJs.includes('parsed.code === "754"') &&
+  ctlJs.includes('send("743", {}, null, { silent: true })') && ctlJs.includes('parsed.code === "793"') && ctlJs.includes('parsed.code === "754"') &&
   ctlJs.includes("applySportState") && ctlJs.includes("sportPending"),
   "新运动模式勾选一帧带开关加模式参数开启取消关闭600与793真实状态回填");
 ok(ctlHtml.includes('id="ctl-map-source"') && ctlHtml.includes('id="ctl-map-follow"') &&
@@ -231,4 +231,6 @@ ok(ctlJs.includes("onCount > 0 && !state.emitSince"), "发射计时以频点开�
 ok(ctlJs.includes("visibilitychange"), "发射计时回前台刷新");
 ok(ctlJs.includes("state.pendingNoFlyImport = true; // 787"), "查询禁飞区回包填入文本框");
 ok(ctlJs.includes("listEl.value === prevNoFly"), "禁飞区查询显示不覆盖用户编辑");
+ok(ctlHtml.includes('id="ctl-reboot-top"') && ctlJs.includes('$("ctl-reboot-top").addEventListener("click", reboot605)') && ctlJs.includes('send("605", { sReboot: "REBOOT" }'), "断开旁重启按钮605确认未连接禁用");
+ok(ctlHtml.includes('id="ctl-show-cmd"') && !ctlHtml.includes('id="ctl-show-cmd" checked') && ctlJs.includes("ctl-show-cmd") && ctlJs.includes("将发送指令") && ctlJs.includes("silent: true"), "指令显示复选默认不勾选确认后发送自动帧不弹窗");
 console.log(`\n${n} assertions passed`);
