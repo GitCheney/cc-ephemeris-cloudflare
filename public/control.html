@@ -20,7 +20,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%230b1725' stroke='%234d9eff' stroke-width='2'/%3E%3Cellipse cx='16' cy='16' rx='5.5' ry='13' fill='none' stroke='%234d9eff' stroke-width='1.3'/%3E%3Cpath d='M3 16h26' stroke='%234d9eff' stroke-width='1.3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css?v=20261227">
 <link rel="stylesheet" href="/static/optics.css?v=20261230a">
-<link rel="stylesheet" href="/static/control.css?v=20261230h">
+<link rel="stylesheet" href="/static/control.css?v=20261230j">
 </head>
 <body class="control-page">
   <aside class="sidebar">
@@ -113,7 +113,7 @@
 
           <section class="ctl-panel" aria-label="信号衰减">
             <div class="ctl-row ctl-fit-row ctl-atten-row"><span class="ctl-sec-title ctl-title-inline">603/702 信号衰减</span>
-              <label>频点 <select id="ctl-atten-freq"><option value="ALL">ALL</option></select></label>
+              <label><select id="ctl-atten-freq"><option value="ALL">ALL</option></select></label>
               <label><input id="ctl-atten-val" type="number" step="any" value="70.00"> dB</label>
               <span class="ctl-mean" id="ctl-atten-mean">均值 — dB</span>
               <button class="btn ctl-btn-blue" type="button" data-need-conn id="ctl-603-apply" disabled>设置</button>
@@ -122,7 +122,7 @@
 
           <section class="ctl-panel" aria-label="信号时延">
             <div class="ctl-row ctl-fit-row ctl-delay-row"><span class="ctl-sec-title ctl-title-inline">604 信号时延</span>
-              <label>频点 <select id="ctl-delay-freq"><option value="ALL">ALL</option></select></label>
+              <label><select id="ctl-delay-freq"><option value="ALL">ALL</option></select></label>
               <label class="ctl-check"><input type="checkbox" id="ctl-delay-auto"> 自动</label>
               <label><input id="ctl-delay-val" type="number" step="any" value="0.000"> ns</label>
               <span class="ctl-mean" id="ctl-delay-mean">均值 — ns</span>
@@ -410,6 +410,6 @@
       </section>
     </main>
   </div>
-<script src="/static/control.js?v=20261230h"></script>
+<script src="/static/control.js?v=20261230j"></script>
 </body>
 </html>
