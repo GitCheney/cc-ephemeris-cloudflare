@@ -1870,7 +1870,7 @@
           var body = JSON.parse(frame.slice(9));
           if (EPH_ITYPE_SYS[body.iType]) sys = EPH_ITYPE_SYS[body.iType];
         } catch (e) { /* 保留来源系统 */ }
-        return { sys: sys, frame: frame };
+        return { sys: sys, cmd: frame.slice(6, 9), frame: frame };
       });
   }
   function fetchEphFrames(sel) {
@@ -1883,17 +1883,23 @@
       if (!frames.length) throw new Error("无加注帧");
       /* 按系统分组排序: GPS -> 北斗 -> GLONASS -> Galileo, 逐系统完整下发 */
       var order = { GPS: 0, BDS: 1, GLO: 2, GAL: 3 };
-      frames.sort(function (a, b) { return (order[a.sys] || 9) - (order[b.sys] || 9); });
+      /* 注意 order.GPS=0 为假值, 必须用 ?? 不能用 ||, 否则 GPS 被排到最后 */
+      frames.sort(function (a, b) { return (order[a.sys] ?? 9) - (order[b.sys] ?? 9); });
       return frames;
     });
   }
   function loadEphOnce(token, sel) {
     var label = sel === "ALL" ? "全部四系统" : EPH_SYSTEMS[sel][0];
     return fetchEphFrames(sel).then(function (frames) {
-      var counts = {};
-      frames.forEach(function (f) { counts[f.sys] = (counts[f.sys] || 0) + 1; });
-      Object.keys(counts).forEach(function (sys) {
-        log("sys", "星历加注：取到" + (EPH_SYSTEMS[sys] ? EPH_SYSTEMS[sys][0] : sys) + " " + counts[sys] + " 帧");
+      var counts = {}, cmds = {};
+      frames.forEach(function (f) {
+        counts[f.sys] = (counts[f.sys] || 0) + 1;
+        (cmds[f.sys] = cmds[f.sys] || {})[f.cmd] = 1;
+      });
+      ["GPS", "BDS", "GLO", "GAL"].forEach(function (sys) {
+        if (!counts[sys]) return;
+        log("sys", "星历加注：取到" + EPH_SYSTEMS[sys][0] + " " + counts[sys] +
+          " 帧（命令 " + Object.keys(cmds[sys]).join("/") + "）");
       });
       log("sys", "星历加注（" + label + "）：共 " + frames.length + " 帧，开始下发");
       var i = 0, sentBySys = {};
@@ -1902,8 +1908,10 @@
           if (token !== state.ephToken || !$("ctl-ephload-check").checked) { resolve(false); return; }
           if (i >= frames.length) {
             $("ctl-ephload-state").textContent = label + " " + frames.length + " 帧";
-            Object.keys(sentBySys).forEach(function (sys) {
-              log("sys", "星历加注已下发" + (EPH_SYSTEMS[sys] ? EPH_SYSTEMS[sys][0] : sys) + " " + sentBySys[sys] + " 帧");
+            ["GPS", "BDS", "GLO", "GAL"].forEach(function (sys) {
+              if (!sentBySys[sys]) return;
+              log("sys", "星历加注已下发" + EPH_SYSTEMS[sys][0] + " " + sentBySys[sys] +
+                " 帧（命令 " + Object.keys(cmds[sys] || {}).join("/") + "）");
             });
             log("sys", "星历加注完成（" + label + "）：" + frames.length + " 帧");
             resolve(true); return;
@@ -1915,11 +1923,12 @@
           if (i % 10 === 0 || i === frames.length) {
             $("ctl-ephload-state").textContent = label + " " + i + "/" + frames.length;
           }
-          /* 100ms/帧防 UDP 丢帧; 系统切换时停顿 600ms 并记录该系统完成 */
-          var delay = 100;
+          /* 50ms/帧; 系统切换时停顿 200ms 并记录该系统完成 */
+          var delay = 50;
           if (i < frames.length && frames[i].sys !== cur.sys) {
-            log("sys", "星历加注已下发" + (EPH_SYSTEMS[cur.sys] ? EPH_SYSTEMS[cur.sys][0] : cur.sys) + " " + sentBySys[cur.sys] + " 帧");
-            delay = 600;
+            log("sys", "星历加注已下发" + (EPH_SYSTEMS[cur.sys] ? EPH_SYSTEMS[cur.sys][0] : cur.sys) +
+              " " + sentBySys[cur.sys] + " 帧（命令 " + cur.cmd + "）");
+            delay = 200;
           }
           setTimeout(step, delay);
         })();
