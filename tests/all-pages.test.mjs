@@ -157,6 +157,16 @@ ok(readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-switches
   readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-any-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))") &&
   ctlJs.includes("ctl-any-emit") && ctlJs.includes("ctl-any-off") && !ctlJs.includes("ctl-602-apply"),
   "任意频点面板每行5个等宽网格底部三按钮精简");
+ok(ctlHtml.includes('id="ctl-freq-prn"') && ctlHtml.includes("详细频点PRN") && !ctlHtml.includes('id="ctl-freq-prn" open') &&
+  ctlJs.includes("renderFreqPrn") && ctlJs.includes("freqPrnList") && ctlJs.includes('"a" + suffix + "PRN"') && ctlJs.includes("info.aPRN") &&
+  readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-prn-grid{display:grid"),
+  "设备类型下方详细频点PRN默认折叠600四频点789其余紧凑网格");
+ok(ctlHtml.includes("初速方向") && ctlHtml.includes("圆周方向") && ctlHtml.includes('id="ctl-cur-sport-angle"') && ctlHtml.includes('id="ctl-cur-sport-dir"') &&
+  ctlJs.includes('setText("ctl-cur-sport-angle", hbNum(d,"fInitSpeedHead")===null?"—"') &&
+  ctlJs.includes('setText("ctl-cur-sport-dir", hbNum(d,"iCirRotDir")===null?"—"') &&
+  ctlJs.includes('"fInitSpeedHead"') && ctlJs.includes('"iCirRotDir"') &&
+  !ctlJs.includes('payload.fHeadMoveAngle.toFixed'),
+  "新运动模式行显示初速度方向fInitSpeedHead与圆周方向iCirRotDir真实回填无数据—");
 const opticsCss = readFileSync(pub("/static/optics.css"), "utf8");
 ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::-webkit-scrollbar"),
   "侧边栏无滚动条");
@@ -170,21 +180,39 @@ ok(themeJs.includes("sidebar-hidden") && themeJs.includes("data-sidebar-toggle")
   themeJs.includes("localStorage.setItem('sidebar-hidden'"),
   "侧边栏切换按钮与 localStorage 记忆");
 
-// 后台 B4 开关隐藏: /control 与 /b4 一并 404, 侧边栏入口整组剥离; 恢复后回来
+// 后台独立开关: B4 隐藏不影响设备控制, 设备控制隐藏不影响 B4,
+// 两者都隐藏整组剥离; 恢复后回来
 env.DB.db.prepare("INSERT OR REPLACE INTO state VALUES('b4_page_visible', '0')").run();
-res = await get("/control");
-ok(res.status === 404, "B4 开关隐藏后 /control 404");
 res = await get("/b4");
 ok(res.status === 404, "B4 开关隐藏后 /b4 404");
-res = await get("/");
-const homeHidden = await res.text();
-ok(!homeHidden.includes("data-b4-nav") && !homeHidden.includes('href="/control"') &&
-  !homeHidden.includes('href="/b4"') && homeHidden.includes("三维地球"),
-  "B4 开关隐藏后首页无 B4/设备控制入口且其余导航完好");
-env.DB.db.prepare("DELETE FROM state WHERE key='b4_page_visible'").run();
 res = await get("/control");
-ok(res.status === 200 && (await res.text()).includes('href="/control"'), "B4 开关恢复后 /control 200");
+ok(res.status === 200, "B4 开关隐藏不影响 /control 200");
 res = await get("/");
-ok((await res.text()).includes('href="/control"'), "B4 开关恢复后首页含设备控制入口");
+let homeHidden = await res.text();
+ok(!homeHidden.includes('href="/b4"') && homeHidden.includes('href="/control"') &&
+  homeHidden.includes("三维地球"),
+  "B4 开关隐藏后首页无 B4 入口、设备控制入口保留");
+env.DB.db.prepare("DELETE FROM state WHERE key='b4_page_visible'").run();
+env.DB.db.prepare("INSERT OR REPLACE INTO state VALUES('control_page_visible', '0')").run();
+res = await get("/control");
+ok(res.status === 404, "设备控制开关隐藏后 /control 404");
+res = await get("/b4");
+ok(res.status === 200, "设备控制开关隐藏不影响 /b4 200");
+res = await get("/");
+homeHidden = await res.text();
+ok(!homeHidden.includes('href="/control"') && homeHidden.includes('href="/b4"'),
+  "设备控制开关隐藏后首页无设备控制入口、B4 入口保留");
+env.DB.db.prepare("INSERT OR REPLACE INTO state VALUES('b4_page_visible', '0')").run();
+res = await get("/");
+ok(!(await res.text()).includes("data-b4-nav"), "两者都隐藏后首页无协议工具整组");
+env.DB.db.prepare("DELETE FROM state WHERE key IN ('b4_page_visible','control_page_visible')").run();
+res = await get("/control");
+ok(res.status === 200 && (await res.text()).includes('href="/control"'), "开关恢复后 /control 200");
+res = await get("/");
+const homeRestored = await res.text();
+ok(homeRestored.includes('href="/control"') && homeRestored.includes('href="/b4"'),
+  "开关恢复后首页含 B4 与设备控制入口");
 
+ok(ctlJs.includes("onCount > 0 && !state.emitSince"), "发射计时以频点开关为准");
+ok(ctlJs.includes("visibilitychange"), "发射计时回前台刷新");
 console.log(`\n${n} assertions passed`);

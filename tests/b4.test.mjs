@@ -58,14 +58,14 @@ env.DB.db.prepare("INSERT INTO sessions VALUES(?,?)")
   .run(digest, Math.floor(Date.now() / 1000) + 3600);
 const cookie = { cookie: `cc_admin=${token}` };
 
-async function toggle() {
+async function toggle(feature = "b4") {
   const page = await (await get("/admin", cookie)).text();
-  const form = page.match(/<form action="\/admin\/features\/b4"[\s\S]*?<\/form>/)[0];
+  const form = page.match(new RegExp(`<form action="/admin/features/${feature}"[\\s\\S]*?</form>`))[0];
   const field = (name) => form.match(new RegExp(`name="${name}" value="([^"]*)"`))[1];
   const body = new URLSearchParams({
     issued: field("issued"), signature: field("signature"), visible: field("visible"),
   });
-  return worker.fetch(new Request("https://eph.example/admin/features/b4", {
+  return worker.fetch(new Request(`https://eph.example/admin/features/${feature}`, {
     method: "POST",
     headers: { ...cookie, "content-type": "application/x-www-form-urlencoded", "content-length": String(body.toString().length) },
     body,
@@ -83,7 +83,10 @@ res = await get("/b4-app");
 ok(res.status === 404, "隐藏后 /b4-app 404");
 res = await get("/");
 const home = await res.text();
-ok(!home.includes("data-b4-nav") && home.includes("三维地球"), "隐藏后首页无 B4 入口且其余导航完好");
+ok(!home.includes('href="/b4"') && home.includes('href="/control"') && home.includes("三维地球"),
+  "B4 隐藏后首页无 B4 入口、设备控制入口保留且其余导航完好");
+res = await get("/control");
+ok(res.status === 200, "B4 隐藏不影响 /control 200");
 res = await get("/admin", cookie);
 ok((await res.text()).includes("B4 协议页面 · 已隐藏"), "后台显示当前状态=已隐藏");
 
@@ -93,6 +96,37 @@ res = await get("/b4");
 ok(res.status === 200, "恢复后 /b4 200");
 res = await get("/");
 ok((await res.text()).includes("data-b4-nav"), "恢复后首页含 B4 入口");
+
+// 设备控制独立开关: 默认显示, 隐藏只影响 /control 与其入口
+res = await get("/admin", cookie);
+ok((await res.text()).includes("设备控制页面 · 显示中"), "后台显示设备控制状态=显示中");
+res = await toggle("control");
+ok(res.status === 303, "后台切换设备控制为隐藏成功");
+res = await get("/control");
+ok(res.status === 404, "隐藏后 /control 404");
+res = await get("/b4");
+ok(res.status === 200, "设备控制隐藏不影响 /b4 200");
+res = await get("/");
+const homeCtl = await res.text();
+ok(!homeCtl.includes('href="/control"') && homeCtl.includes('href="/b4"'),
+  "设备控制隐藏后首页无设备控制入口、B4 入口保留");
+res = await get("/admin", cookie);
+ok((await res.text()).includes("设备控制页面 · 已隐藏"), "后台显示设备控制状态=已隐藏");
+// 两者都隐藏: 整组协议工具剥离
+res = await toggle("b4");
+ok(res.status === 303, "两者隐藏: B4 再隐藏成功");
+res = await get("/");
+ok(!(await res.text()).includes("data-b4-nav"), "两者都隐藏后首页无协议工具整组");
+res = await toggle("b4");
+ok(res.status === 303, "恢复 B4 显示成功");
+res = await toggle("control");
+ok(res.status === 303, "恢复设备控制显示成功");
+res = await get("/control");
+ok(res.status === 200, "恢复后 /control 200");
+res = await get("/");
+const homeBoth = await res.text();
+ok(homeBoth.includes('href="/b4"') && homeBoth.includes('href="/control"'),
+  "恢复后首页含 B4 与设备控制入口");
 
 // 未登录不能切换
 res = await worker.fetch(new Request("https://eph.example/admin/features/b4", {
