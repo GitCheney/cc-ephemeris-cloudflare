@@ -399,7 +399,7 @@ function adminShell(title, login, body) {
   <meta name="robots" content="noindex,nofollow">
   <title>${title} · CC广播星历服务</title>
   <link rel="stylesheet" href="/static/admin.css?v=20261230c">
-  <script src="/static/theme.js?v=202612180045" defer></script>
+  <script src="/static/theme.js?v=20261230a" defer></script>
 </head>
 <body>
   <header>
