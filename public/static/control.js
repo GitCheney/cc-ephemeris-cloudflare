@@ -113,7 +113,7 @@
     }
     return hasOff;
   }
-  /* 未勾选「指令显示」所有操作直接发送无弹窗 (含发射/重启); 勾选后才弹窗显示指令确认。
+  /* 未勾选「下发指令显示」所有操作直接发送无弹窗 (含发射/重启); 勾选后才弹窗显示指令确认。
    * 未连接一律拦截并提示。
    * 602 开发射先记 pending602, 反馈 652 iState=0/2 时立即切 625 (见 handlePacket);
    * 已切 625 发射时, 602 关发射自动改用 625 关。 */
@@ -137,14 +137,17 @@
       }
     }
     var frame = buildFrame(code, payload);
-    /* 仅勾选「指令显示」才弹窗: 显示指令帧 (发射/重启附确认文案), 确认再发送;
-     * 未勾选直接发送无弹窗; 自动/周期/查询帧 opts.silent 勾选也不弹窗 */
+    /* 仅勾选「下发指令显示」才弹窗: 显示指令帧 (发射/重启附确认文案), 确认再发送;
+     * 未勾选直接发送无弹窗; 所有循环/周期/自动帧不参与下发指令显示 (勾选也不弹窗):
+   * 619/620 直发 ws、736/739 周期与星历加注走 sendRawFrame;
+   * 701 垂直循环/706 周期/631 重试/737 配置查询/743 查询/736 查询/
+   * 602 切 625/自动补偿 604/禁飞区自动复查均 opts.silent。仅手动操作弹窗。 */
     var showCmdEl = $("ctl-show-cmd");
     var showCmd = !!(showCmdEl && showCmdEl.checked);
     if (showCmd && !(opts && opts.silent) &&
         !window.confirm((confirmMsg ? confirmMsg + "\n\n" : "") +
           "将发送指令 " + code + "：\n\n" + frame + "\n\n确认发送？")) {
-      log("sys", "已取消发送 " + code + "（指令显示确认取消）");
+      log("sys", "已取消发送 " + code + "（下发指令显示确认取消）");
       return false;
     }
     state.ws.send(JSON.stringify({ type: "send", frame: frame }));
@@ -1445,25 +1448,26 @@
     var p = needNums([["ctl-acc-speed", "fAccSpeedVal"], ["ctl-acc-head", "fAccSpeedHead"]]);
     if (p) send("609", p);
   });
-  function send701() {
+  function send701(silent) {
     var p = needNums([["ctl-vert-speed", "fVertSpeed"]]);
     if (!p) return false;
     p.iVertDir = Number($("ctl-vert-dir").value);
-    if (!send("701", p)) return false;
+    /* 循环发送 silent 不参与下发指令显示; 手动「设置701」才弹窗 */
+    if (!send("701", p, null, silent ? { silent: true } : null)) return false;
     /* 600 无垂直速度字段, 当前值显示最近一次实际下发值 */
     $("ctl-cur-vert").textContent = p.fVertSpeed.toFixed(3) + " m/s";
     $("ctl-cur-vert-dir").textContent = p.iVertDir === 1 ? "向下" : "向上";
     return true;
   }
-  $("ctl-701-apply").addEventListener("click", send701);
+  $("ctl-701-apply").addEventListener("click", function () { send701(false); });
   /* 垂直速度循环发送 701 (1 s): 默认勾选, 连接成功自动开始, 取消复选/断开停止 */
   function startVertLoop() {
     stopVert();
     if (!$("ctl-vert-auto").checked || !state.ready) return;
-    if (!send701()) { $("ctl-vert-auto").checked = false; return; }
+    if (!send701(true)) { $("ctl-vert-auto").checked = false; return; }
     state.vertTimer = setInterval(function () {
       if (!state.ready) { stopVert(); return; }
-      if (!send701()) { stopVert(); $("ctl-vert-auto").checked = false; }
+      if (!send701(true)) { stopVert(); $("ctl-vert-auto").checked = false; }
     }, 1000);
     log("sys", "垂直速度循环发送 701（1 s）");
   }
@@ -2255,7 +2259,8 @@
   function queryNoFly(manual) {
     if (!state.ready) { if (manual) log("err", "未连接，未查询禁飞区"); return; }
     state.pendingNoFlyImport = true; // 787 回包后填入文本框显示
-    send("737", { iNoFlyParmRequest: 1 });
+    /* 手动查询才弹窗; 写入/删除后自动复查 silent 不参与下发指令显示 */
+    send("737", { iNoFlyParmRequest: 1 }, null, manual ? null : { silent: true });
     setCfgToolStatus("禁飞区查询中");
   }
   $("cfgtool-query-nofly").addEventListener("click", function () { cfgToolTab("nofly"); queryNoFly(true); });
