@@ -177,3 +177,6 @@ tr:hover td { background: var(--tint); }
 .monitor .monitor-chart circle.over { fill: var(--bad); opacity: .9; }
 .monitor .monitor-chart .threshold { stroke: var(--bad); stroke-dasharray: 5 4; opacity: .65; }
 .monitor .events { max-height: 340px; overflow-y: auto; overscroll-behavior-x: contain; }
+
+/* 5 分钟记录页: 变化标记 */
+.etag-log .changed { color: var(--bad); font-weight: 700; }
