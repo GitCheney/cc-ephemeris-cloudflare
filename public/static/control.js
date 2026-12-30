@@ -44,7 +44,7 @@
   var state = {
     ws: null, ready: false, connecting: false, host: "", localIp: "",
     boundRecv: 9020, loginFrame: "", resendTimer: null, loginAt: 0,
-    hb: null, hbAt: 0, synced: false, freq789: {}, guardTimer: null,
+    hb: null, hbAt: 0, hbTimedOut: false, synced: false, freq789: {}, guardTimer: null,
     checked: {}, attenIn: {}, delayIn: {},
     ephTimer: null, ephToken: 0, vertTimer: null, fileCfg: null, activeTab: "common", q736Timer: null,
     q739Timer: null, q739Delay: null, p786At: 0, emitSince: 0, pending602: null, emit625: null, emitBoth602: false,
@@ -113,7 +113,8 @@
     }
     return hasOff;
   }
-  /* 未勾选「下发指令显示」所有操作直接发送无弹窗 (含发射/重启); 勾选后才弹窗显示指令确认。
+  /* 未勾选「下发指令显示」操作直接发送无弹窗; 勾选后弹窗显示指令确认。
+   * 例外: 重启 605 强行确认 (opts.forceConfirm), 无论勾选与否都弹窗显示指令帧。
    * 未连接一律拦截并提示。
    * 602 开发射先记 pending602, 反馈 652 iState=0/2 时立即切 625 (见 handlePacket);
    * 已切 625 发射时, 602 关发射自动改用 625 关。 */
@@ -137,17 +138,19 @@
       }
     }
     var frame = buildFrame(code, payload);
-    /* 仅勾选「下发指令显示」才弹窗: 显示指令帧 (发射/重启附确认文案), 确认再发送;
-     * 未勾选直接发送无弹窗; 所有循环/周期/自动帧不参与下发指令显示 (勾选也不弹窗):
+    /* 勾选「下发指令显示」或强行确认 (重启 605) 才弹窗: 显示指令帧
+     * (发射/重启附确认文案), 确认再发送; 未勾选且非强行确认直接发送无弹窗;
+     * 所有循环/周期/自动帧不参与下发指令显示 (勾选也不弹窗):
    * 619/620 直发 ws、736/739 周期与星历加注走 sendRawFrame;
    * 701 垂直循环/706 周期/631 重试/737 配置查询/743 查询/736 查询/
    * 602 切 625/自动补偿 604/禁飞区自动复查均 opts.silent。仅手动操作弹窗。 */
     var showCmdEl = $("ctl-show-cmd");
     var showCmd = !!(showCmdEl && showCmdEl.checked);
-    if (showCmd && !(opts && opts.silent) &&
+    if ((showCmd || (opts && opts.forceConfirm)) && !(opts && opts.silent) &&
         !window.confirm((confirmMsg ? confirmMsg + "\n\n" : "") +
           "将发送指令 " + code + "：\n\n" + frame + "\n\n确认发送？")) {
-      log("sys", "已取消发送 " + code + "（下发指令显示确认取消）");
+      log("sys", "已取消发送 " + code + (opts && opts.forceConfirm && !showCmd
+        ? "（重启强行确认取消）" : "（下发指令显示确认取消）"));
       return false;
     }
     state.ws.send(JSON.stringify({ type: "send", frame: frame }));
@@ -208,7 +211,8 @@
   function setConnUi() {
     var badge = $("ctl-conn-badge"), text = $("ctl-conn-text");
     var fresh = state.hb && Date.now() - state.hbAt < 4000;
-    if (state.ready && fresh) { badge.dataset.state = "ok"; text.textContent = "已连接 " + state.host + " · 心跳正常"; }
+    if (state.ready && state.hbTimedOut) { badge.dataset.state = "bad"; text.textContent = "已连接 " + state.host + " · 心跳超时"; }
+    else if (state.ready && fresh) { badge.dataset.state = "ok"; text.textContent = "已连接 " + state.host + " · 心跳正常"; }
     else if (state.ready) { badge.dataset.state = "unknown"; text.textContent = "已连接 " + state.host + " · 等待 600 心跳"; }
     else if (state.connecting) { badge.dataset.state = "unknown"; text.textContent = "连接中…"; }
     else { badge.dataset.state = "bad"; text.textContent = "未连接"; }
@@ -317,6 +321,56 @@
     $("ctl-dev-info").innerHTML = plain("SN", d.sn) +
       verAuth("ARM", d.arm, d.authA) + verAuth("FPGA", d.fpga, d.authF);
   }
+  /* 600 心跳超时清空: 设备派生显示全部回「—」/初始 (系统状态/设备类型/
+   * PRN/位置/常用参数当前值/便携状态/SN/版本/授权/配置与禁飞区当前值),
+   * 发射按钮回未开启、计时清零; 用户输入 (位置编辑/参数输入/勾选选择) 保留。
+   * 超时期间非 600 回包不回填 (见 handlePacket), 600 恢复后重新查询补齐。 */
+  function clearDeviceData() {
+    state.hb = null; state.synced = false; state.freq789 = {}; state.prnSig = null;
+    state.devInfo = {}; renderDevInfo();
+    if (devInfoTimer) { clearInterval(devInfoTimer); devInfoTimer = null; }
+    state.p786At = 0; state.emitSince = 0;
+    state.pending602 = null; state.emit625 = null; state.emitBoth602 = false;
+    state.sportPending = null;
+    state.fileCfg = null; state.autoLocal = null; state.config787 = {};
+    state.noFlyPoints = []; state.pendingCfgImport = false; state.pendingNoFlyImport = false;
+    ["ctl-filecfg-check", "ctl-syncloc-check"].forEach(function (id) {
+      var el = $(id); if (el) el.checked = false;
+    });
+    if (typeof setSportChecks === "function") setSportChecks(false);
+    var posInput = $("ctl-pos-input");
+    if (!(posInput && posInput.checked)) {
+      ["ctl-lat", "ctl-lon", "ctl-alt"].forEach(function (id) { var el = $(id); if (el) el.value = ""; });
+    }
+    [["ctl-p-mode", "未知模式"], ["ctl-p-speed", "—"], ["ctl-p-power", "—"],
+     ["ctl-cur-vert", "—"], ["ctl-cur-vert-dir", "—"],
+     ["ctl-filecfg-state", "—"], ["ctl-syncloc-state", "—"],
+     ["cfgtool-file-cur", "—"], ["cfgtool-auto-cur", "—"],
+     ["cfgtool-nofly-count", "—"], ["cfgtool-status", "—"]].forEach(function (p) {
+      var el = $(p[0]); if (el) el.textContent = p[1];
+    });
+    var bar = $("ctl-lockbar"); if (bar) bar.hidden = false;
+    document.querySelectorAll("[data-gear]").forEach(function (b) { b.classList.remove("is-active"); });
+    document.querySelectorAll("[data-gear-label]").forEach(function (el) { el.textContent = "—"; });
+    document.querySelectorAll("[data-cfg-cur]").forEach(function (el) { el.textContent = "—"; });
+    if (typeof mapState !== "undefined") { mapState.track = []; mapState.speed = null; mapState.speedAt = 0; }
+    renderKv($("ctl-787-info"), []);
+    renderStatus(); // 系统状态/设备类型/PRN/位置/常用当前值/便携/发射按钮/计时按无心跳回初始
+    renderFreqSwitches(); renderAttenDelay();
+    if (typeof renderAirportList === "function") renderAirportList(); // 参考坐标与距离回 —
+    if (typeof drawMap === "function") drawMap(); // 标记/轨迹/速度清空
+  }
+  /* 心跳看门狗: 已连接且距最近 600 (未收到过则距 619 登录) 超过 6 秒,
+   * 清空页面数据并显示心跳超时; 只清一次, 恢复靠下一帧 600。 */
+  function checkHeartbeatTimeout() {
+    if (!state.ready || state.hbTimedOut) return;
+    var ref = state.hbAt || state.loginAt;
+    if (!ref || Date.now() - ref <= 6000) return;
+    state.hbTimedOut = true;
+    clearDeviceData();
+    log("err", "600 心跳超时（6 秒无心跳），页面数据已清空");
+    setConnUi();
+  }
   /* ---------- 本地 IP / 配置持久化 (与 B4 页共用同一配置) ---------- */
   var CFG_KEY = "b4-udp-config-v1";
   function loadCfg() {
@@ -374,7 +428,7 @@
       setTimeout(function () { try { ws.close(); } catch (e) { /* 忽略 */ } }, 150);
     } else if (ws) { try { ws.close(); } catch (e) { /* 忽略 */ } }
     state.ws = null; state.ready = false; state.connecting = false;
-    state.hb = null; state.synced = false; state.freq789 = {}; state.devInfo = {}; renderDevInfo();
+    state.hb = null; state.hbAt = 0; state.hbTimedOut = false; state.synced = false; state.freq789 = {}; state.devInfo = {}; renderDevInfo();
     if (devInfoTimer) { clearInterval(devInfoTimer); devInfoTimer = null; }
     $("ctl-login-state").textContent = "未登录";
     renderStatus(); setConnUi();
@@ -413,7 +467,7 @@
           $("ctl-recv-port").value = String(state.boundRecv);
           log("err", "接收端口改为 " + state.boundRecv);
         }
-        state.hb = null; state.synced = false; state.freq789 = {}; state.devInfo = {}; renderDevInfo();
+        state.hb = null; state.hbAt = 0; state.hbTimedOut = false; state.synced = false; state.freq789 = {}; state.devInfo = {}; renderDevInfo();
         state.loginFrame = buildFrame("619", { sIP: state.localIp, iPort: state.boundRecv });
         state.loginAt = Date.now();
         log("tx", state.loginFrame);
@@ -449,7 +503,7 @@
       var wasReady = state.ready;
       state.ws = null; state.ready = false; state.connecting = false;
       stopResend(); stopGuard(); stopLoops();
-      state.hb = null; state.synced = false; state.devInfo = {}; renderDevInfo();
+      state.hb = null; state.hbAt = 0; state.hbTimedOut = false; state.synced = false; state.devInfo = {}; renderDevInfo();
       if (!opened) log("err", "桥接连接失败");
       else if (wasReady) log("err", "桥接断开");
       $("ctl-login-state").textContent = "未登录";
@@ -806,10 +860,10 @@
     setText("ctl-info-ocxo", d ? (OCXO_STA[hbNum(d,"iOcxoSta")]||hbRaw(d,"iOcxoSta")) : "—");
     setText("ctl-info-sync", !d||tsBit(d,3)===null?"—":tsBit(d,3)?"异常":"同步");
     setText("ctl-info-runtime", runSec===null?"—":String(Math.floor(runSec/3600)).padStart(2,"0")+":"+String(Math.floor(runSec%3600/60)).padStart(2,"0")+":"+String(runSec%60).padStart(2,"0"));
-    setText("ctl-cur-init", fmtNum(hbNum(d,"fInitSpeedVal"))+" m/s");
+    setText("ctl-cur-init", hbNum(d,"fInitSpeedVal")===null?"—":fmtNum(hbNum(d,"fInitSpeedVal"))+" m/s");
     setText("ctl-cur-init-head", hbNum(d,"fInitSpeedHead")===null?"—":fmtNum(hbNum(d,"fInitSpeedHead"))+"°");
-    setText("ctl-cur-cir", fmtNum(hbNum(d,"fCirRadius"))+" m");
-    setText("ctl-cur-cycle", fmtNum(hbNum(d,"fCirCycle"))+" s");
+    setText("ctl-cur-cir", hbNum(d,"fCirRadius")===null?"—":fmtNum(hbNum(d,"fCirRadius"))+" m");
+    setText("ctl-cur-cycle", hbNum(d,"fCirCycle")===null?"—":fmtNum(hbNum(d,"fCirCycle"))+" s");
     renderAttenDelayMean(); // 600 四频点 + 789 其余频点合并均值, 计数为有数据频点数
     if (typeof renderAirportMeta === "function") renderAirportMeta();
     /* 发射计时以 600 iFreqSwitchSta 实际开启频点为准 (非 iEmitMode 模式位):
@@ -834,7 +888,7 @@
       if (document.activeElement !== cb) cb.checked = hbNum(d, f) === 1;
     });
     applySportState(hbNum(d, "iSportModeSw")); // 两处运动模式复选框以 600 iSportModeSw 真实回填
-    setText("ctl-cur-acc", fmtNum(hbNum(d,"fAccSpeedVal"))+" m/s\u00b2");
+    setText("ctl-cur-acc", hbNum(d,"fAccSpeedVal")===null?"—":fmtNum(hbNum(d,"fAccSpeedVal"))+" m/s\u00b2");
     setText("ctl-cur-acc-head", hbNum(d,"fAccSpeedHead")===null?"—":fmtNum(hbNum(d,"fAccSpeedHead"))+"\u00b0");
     setText("ctl-cur-cir-dir", hbNum(d,"iCirRotDir")===null?"—":hbNum(d,"iCirRotDir")===1?"逆时针":"顺时针");
     /* 新运动模式行状态: 初速度方向 (600 fInitSpeedHead) 与圆周方向
@@ -906,6 +960,11 @@
   /* 603/604 均值: 选择范围内支持频点为分母, 有当前值 (600+789 合并)
    * 的频点为分子并参与均值; 600 每秒与 789 回包都调用, 值不变不写 DOM。 */
   function renderAttenDelayMean() {
+    if (!state.hb && !Object.keys(state.freq789).length) {
+      var st0 = function (id, v) { var e = $(id); if (e && e.textContent !== v) e.textContent = v; };
+      st0("ctl-atten-mean", "均值 — dB"); st0("ctl-delay-mean", "均值 — ns");
+      return;
+    }
     var avail = availableBits(state.hb);
     var meanInfo = function (kind, selId) {
       var sel = $(selId) ? $(selId).value : "ALL", vals = [], tot = 0;
@@ -1074,12 +1133,23 @@
     if (!parsed) { log("rx", frame); return; }
     if (parsed.code === "600") {
       // JSON 能解析但字段不全时也宽松捞一遍合并, 不只二选一
+      var recovered = state.hbTimedOut;
       state.hb = Object.assign(salvage600(parsed.body), parsed.json || {}); state.hbAt = Date.now();
+      state.hbTimedOut = false;
       applyDevInfo(state.hb, parsed.body);
       if (!state.synced) { state.synced = true; syncFromHb(); log("sys", "600 心跳已同步"); }
       renderStatus(); setConnUiLight();
+      if (recovered) {
+        /* 心跳恢复: SN/版本/授权、配置/档位、运动模式重新查询补齐
+         * (739 循环未停, 736 待 787 确认 file_cfg 后自动恢复) */
+        log("sys", "600 心跳已恢复，重新填充页面数据");
+        queryDevInfo();
+        setTimeout(function () { queryConfigParams(); }, 300);
+        setTimeout(querySportMode, 600);
+      }
       return;
     }
+    if (state.hbTimedOut) return; // 超时清空后非 600 回包不回填, 等心跳恢复
     if (parsed.code !== "786" && parsed.code !== "789") log("rx", frame); // 786/789 周期查询回包只回填, 不刷日志
     var j = parsed.json;
     if (!j) return;
@@ -1167,7 +1237,10 @@
   /* 心跳每秒到达: 只刷新徽标, 不重渲染勾选/输入 (避免打断编辑) */
   function setConnUiLight() {
     var badge = $("ctl-conn-badge"), text = $("ctl-conn-text");
-    if (state.ready) {
+    if (state.ready && state.hbTimedOut) {
+      badge.dataset.state = "bad";
+      text.textContent = "已连接 " + state.host + " · 心跳超时";
+    } else if (state.ready) {
       badge.dataset.state = "ok";
       text.textContent = "已连接 " + state.host + " · 心跳正常";
     }
@@ -1422,8 +1495,11 @@
     if (!date || isNaN(date)) { log("err", "未发送 613：请先填写手动时间"); return; }
     if (send613(date)) log("sys", "时间设置已下发 " + v.replace("T", " "));
   });
+  /* 重启强行确认: 无论「下发指令显示」勾选与否, 都弹窗显示 605
+   * 指令帧并确认才发送, 取消不发送 (send 内 forceConfirm) */
   function reboot605() {
-    send("605", { sReboot: "REBOOT" }, "确认重启设备（605）？重启期间心跳与发射将中断。");
+    send("605", { sReboot: "REBOOT" }, "确认重启设备（605）？重启期间心跳与发射将中断。",
+      { forceConfirm: true });
   }
   $("ctl-reboot").addEventListener("click", reboot605);
   $("ctl-reboot-top").addEventListener("click", reboot605);
@@ -1459,9 +1535,12 @@
     p.iVertDir = Number($("ctl-vert-dir").value);
     /* 循环发送 silent 不参与下发指令显示; 手动「设置701」才弹窗 */
     if (!send("701", p, null, silent ? { silent: true } : null)) return false;
-    /* 600 无垂直速度字段, 当前值显示最近一次实际下发值 */
-    $("ctl-cur-vert").textContent = p.fVertSpeed.toFixed(3) + " m/s";
-    $("ctl-cur-vert-dir").textContent = p.iVertDir === 1 ? "向下" : "向上";
+    /* 600 无垂直速度字段, 当前值显示最近一次实际下发值;
+     * 心跳超时清空期间不回填, 恢复后下一轮循环自动显示 */
+    if (!state.hbTimedOut) {
+      $("ctl-cur-vert").textContent = p.fVertSpeed.toFixed(3) + " m/s";
+      $("ctl-cur-vert-dir").textContent = p.iVertDir === 1 ? "向下" : "向上";
+    }
     return true;
   }
   $("ctl-701-apply").addEventListener("click", function () { send701(false); });
@@ -1625,7 +1704,7 @@
     });
     var mean = vals.length ? vals.reduce(function (a, b) { return a + b; }, 0) / vals.length : null;
     var auto = autoDelayValue();
-    meanEl.textContent = vals.length + "/" + tot + "频点均值 " +
+    meanEl.textContent = !state.hb ? "—" : vals.length + "/" + tot + "频点均值 " +
       (mean === null ? "—" : mean.toFixed(3)) + " ns" +
       (auto ? " (" + (auto.dist / 1000).toFixed(3) + "Km)" : "");
     var box = $("ctl-airport-delay-auto"), main = $("ctl-delay-auto");
@@ -2614,9 +2693,13 @@
   setConnUi();
   drawMap();
   setInterval(function () {
+    checkHeartbeatTimeout(); // 6 秒无 600 清空页面数据
     if (state.ready) { renderStatus(); setConnUiLight(); }
   }, 1000);
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && state.ready) renderStatus(); // 回前台立即按时间戳差刷新计时
+    if (!document.hidden && state.ready) {
+      checkHeartbeatTimeout(); // 后台定时器节流, 回前台先判超时
+      renderStatus(); // 回前台立即按时间戳差刷新计时
+    }
   });
 })();
