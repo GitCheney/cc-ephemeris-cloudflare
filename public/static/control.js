@@ -83,6 +83,13 @@
     } catch (e) { /* 非 JSON 体只显示原始帧 */ }
     return { code: m[2], body: m[3], json: json };
   }
+  function isEmitOn(code, payload) {
+    if (code === "602") return Object.keys(payload).some(function (k) {
+      return k.indexOf("iSwitch") === 0 && payload[k] === 1; });
+    if (code === "625") return payload.iSwitchEmit === 1 ||
+      (typeof payload.iSwitchEmitAsType === "number" && payload.iSwitchEmitAsType !== 0);
+    return false;
+  }
   /* 发射类操作 confirm 确认后再发; 未连接一律拦截并提示。 */
   function send(code, payload, confirmMsg) {
     if (!state.ready || !state.ws || state.ws.readyState !== WebSocket.OPEN) {
@@ -96,6 +103,7 @@
     }
     state.ws.send(JSON.stringify({ type: "send", frame: frame }));
     log("tx", frame);
+    if (isEmitOn(code, payload) && typeof applyAutoDelayOnEmit === "function") applyAutoDelayOnEmit();
     return true;
   }
   function numOf(id) {
@@ -514,8 +522,12 @@
     setText("ctl-dev-alt", hbNum(d,"dbFixAlt")===null?"—":fmtNum(hbNum(d,"dbFixAlt"))+" m");
     setText("ctl-info-time", d ? (parseSTime(d.sTime)||hbRaw(d,"sTime")) : "—");
     setText("ctl-info-precision", hbNum(d,"fTimeAccur")===null?"—":fmtNum(hbNum(d,"fTimeAccur"))+" ns");
-    var posInput = $("ctl-pos-input");
-    if (d && !(posInput && posInput.checked)) {
+    var posInput = $("ctl-pos-input"), syncLoc = $("ctl-syncloc-check");
+    if (d && syncLoc && syncLoc.checked) {
+      if (hbNum(d,"dbFixLat")!==null) $("ctl-lat").value = hbNum(d,"dbFixLat");
+      if (hbNum(d,"dbFixLon")!==null) $("ctl-lon").value = hbNum(d,"dbFixLon");
+      if (hbNum(d,"dbFixAlt")!==null) $("ctl-alt").value = hbNum(d,"dbFixAlt");
+    } else if (d && !(posInput && posInput.checked)) {
       if (hbNum(d,"dbSimuLat")!==null) $("ctl-lat").value = hbNum(d,"dbSimuLat");
       if (hbNum(d,"dbSimuLon")!==null) $("ctl-lon").value = hbNum(d,"dbSimuLon");
       if (hbNum(d,"dbSimuAlt")!==null) $("ctl-alt").value = hbNum(d,"dbSimuAlt");
@@ -543,6 +555,17 @@
     setText("ctl-p-recv", !d?"—":prnTotal>0?"锁定且星历充足":"星历不足");
     setText("ctl-p-warn", !d||tsBit(d,7)===null?"—":tsBit(d,7)?"未检测到天线":"设备正常");
     setText("ctl-p-run", sysSta===null?"—":(SYS_STA[sysSta]||sysSta));
+    document.querySelectorAll("[data-quick-sw]").forEach(function (cb) {
+      var f = cb.dataset.quickSw.split(",")[1];
+      if (document.activeElement !== cb) cb.checked = hbNum(d, f) === 1;
+    });
+    var sportCb = $("ctl-sport-check");
+    if (sportCb && document.activeElement !== sportCb) sportCb.checked = hbNum(d, "iSportModeSw") === 1;
+    setText("ctl-cur-acc", fmtNum(hbNum(d,"fAccSpeedVal"))+" m/s\u00b2");
+    setText("ctl-cur-acc-head", fmtNum(hbNum(d,"fAccSpeedHead"))+"\u00b0");
+    setText("ctl-cur-cir-dir", hbNum(d,"iCirRotDir")===null?"—":hbNum(d,"iCirRotDir")===1?"逆时针":"顺时针");
+    var dm = $("ctl-decep-mode");
+    if (dm && hbNum(d,"iDecepMode")!==null && document.activeElement !== dm) dm.value = String(hbNum(d,"iDecepMode"));
     renderEmitButtons(on, avail);
   }
   function renderKv(box, pairs) {
@@ -737,7 +760,12 @@
       log(j.iState === 1 ? "sys" : "err", parsed.code + " 反馈 iState=" + j.iState +
         (j.iState === 1 ? "（成功）" : j.iState === 0 ? "（失败）" : "（不支持）"));
     }
-    if (parsed.code === "786") {
+    if (parsed.code === "682") {
+      if (j.sIP) $("ctl-net-ip").value = j.sIP;
+      if (j.sMASK) $("ctl-net-mask").value = j.sMASK;
+      if (j.sGATEWAY || j.sGATE) $("ctl-net-gate").value = j.sGATEWAY || j.sGATE;
+      log("sys", "682 网络配置已回填");
+    } else     if (parsed.code === "786") {
       var run = { 0: "未知", 1: "正在初始化", 2: "初始化完成" };
       var emit = { 0: "信号关闭", 1: "干扰信号发射", 2: "诱骗信号发射" };
       var rcv = { 0: "无法接收卫星信号", 1: "跟踪且星历不足", 2: "跟踪或星历不足", 3: "锁定且星历充足" };
@@ -867,6 +895,49 @@
     if (!Object.keys(payload).length) { log("err", "未发送 " + kind + "：没有已填写的频点"); return; }
     send(kind, payload);
   }
+  /* 自动补偿时延: 二维水平距离(模拟位置-设备定位位置) x -3.33564095 ns/m,
+   * 保留 3 位小数; 勾选后在开启发射时下发一次全部支持频点,
+   * 取消勾选立即下发 0 ns 恢复。位置变化不自动重发。 */
+  function autoDelayValue() {
+    var d = state.hb;
+    var simuLat = hbNum(d, "dbSimuLat"), simuLon = hbNum(d, "dbSimuLon");
+    var fixLat = hbNum(d, "dbFixLat"), fixLon = hbNum(d, "dbFixLon");
+    if (simuLat === null || simuLon === null || fixLat === null || fixLon === null) return null;
+    var rad = Math.PI / 180, R = 6371000;
+    var dLat = (simuLat - fixLat) * rad, dLon = (simuLon - fixLon) * rad;
+    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(fixLat * rad) * Math.cos(simuLat * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    var dist = 2 * R * Math.asin(Math.sqrt(a)); // 二维水平距离 m
+    return { dist: dist, ns: Math.round(dist * -3.33564095 * 1000) / 1000 };
+  }
+  function sendAutoDelay(ns) {
+    var avail = availableBits(state.hb), payload = {};
+    FREQS.forEach(function (f) {
+      if (avail && !avail[f[1]]) return;
+      payload["fDelay" + f[1]] = ns;
+      state.delayIn[f[1]] = String(ns);
+    });
+    if (!Object.keys(payload).length) { log("err", "未发送 604 自动补偿：无支持频点"); return false; }
+    renderAttenDelay();
+    return send("604", payload);
+  }
+  function applyAutoDelayOnEmit() {
+    if (!$("ctl-delay-auto").checked) return;
+    var v = autoDelayValue();
+    if (!v) { log("err", "自动补偿未下发：600 无模拟/定位位置"); return; }
+    $("ctl-delay-val").value = v.ns.toFixed(3);
+    if (sendAutoDelay(v.ns)) log("sys", "自动补偿 " + v.dist.toFixed(1) + " m → " + v.ns.toFixed(3) + " ns");
+  }
+  $("ctl-delay-auto").addEventListener("change", function () {
+    if (this.checked) {
+      var v = autoDelayValue();
+      if (v) $("ctl-delay-val").value = v.ns.toFixed(3);
+      log("sys", "自动补偿已勾选，下发信号时补偿一次");
+    } else if (state.ready) {
+      $("ctl-delay-val").value = "0.000";
+      if (sendAutoDelay(0)) log("sys", "自动补偿已取消，时延恢复 0 ns");
+    }
+  });
   $("ctl-603-apply").addEventListener("click", function () { sendAttenDelay("603"); });
   $("ctl-604-apply").addEventListener("click", function () { sendAttenDelay("604"); });
   $("ctl-739-query").addEventListener("click", function () {
@@ -914,12 +985,16 @@
 
   $("ctl-601-apply").addEventListener("click", function () {
     var p = needNums([["ctl-lon", "dbLon"], ["ctl-lat", "dbLat"], ["ctl-alt", "dbAlt"]]);
+    if (p && (p.dbLat < -90 || p.dbLat > 90 || p.dbLon < -180 || p.dbLon > 180)) {
+      log("err", "未发送 601：纬度须 -90~90、经度须 -180~180"); return;
+    }
     if (p) send("601", p);
   });
   $("ctl-pos-from-fix").addEventListener("click", function () { fillPos("dbFix"); });
   $("ctl-pos-from-simu").addEventListener("click", function () { fillPos("dbSimu"); });
   function fillPos(prefix) {
     if (!state.hb) { log("err", "暂无 600 心跳"); return; }
+    $("ctl-pos-input").checked = true; // 锁定编辑, 防实时更新覆盖
     $("ctl-lon").value = hbNum(state.hb, prefix + "Lon");
     $("ctl-lat").value = hbNum(state.hb, prefix + "Lat");
     $("ctl-alt").value = hbNum(state.hb, prefix + "Alt");
@@ -927,7 +1002,10 @@
   }
   $("ctl-net-apply").addEventListener("click", function () {
     var ip = $("ctl-net-ip").value.trim(), mask = $("ctl-net-mask").value.trim(), gate = $("ctl-net-gate").value.trim();
-    if (!ip || !mask || !gate) { log("err", "未发送 700：IP/掩码/网关须填全"); return; }
+    var ipRe = /^(\d{1,3}\.){3}\d{1,3}$/;
+    if (![ip, mask, gate].every(function (v) { return ipRe.test(v) && v.split(".").every(function (o) { return Number(o) <= 255; }); })) {
+      log("err", "未发送 700：IP/掩码/网关格式不正确"); return;
+    }
     send("700", { sIP: ip, sMASK: mask, sGATE: gate },
       "确认设置设备网络参数（700）？修改后设备 IP 变化，需按新 IP 重新连接。");
   });
@@ -993,7 +1071,7 @@
     var mode = Number($("ctl-emit-guard").value), t = numOf("ctl-emit-time");
     if (mode === 1 && (t === null || t < 6 || t > 600)) { log("err", "未发送 705：自适应检测时间须为 6~600 s"); return; }
     var payload = { iEmitMode: mode };
-    if (t !== null) payload.iTime = Math.round(t);
+    if (mode === 1 && t !== null) payload.iTime = Math.round(t);
     if (send("705", payload)) restartGuard();
   });
   $("ctl-706-apply").addEventListener("click", function () { send("706", { iUserHeartBeat: 1 }); });
@@ -1245,13 +1323,16 @@
   });
   $("ctl-sport-check").addEventListener("change", function(){
     $("ctl-sport-mode").value=this.checked?"1":"0";
-    send("704",{iSwitchSportMode:this.checked?1:0});
+    if(!send("704",{iSwitchSportMode:this.checked?1:0})) this.checked=!this.checked;
   });
   $("ctl-newsport-check").addEventListener("change", function(){
+    $("ctl-sport-mode").value=this.checked?"1":"0";
+    $("ctl-sport-check").checked=this.checked;
+    if(!send("704",{iSwitchSportMode:this.checked?1:0})) this.checked=!this.checked;
   });
   $("ctl-time-set").addEventListener("click", function(){ $("ctl-time-apply").click(); });
   $("ctl-filecfg-check").addEventListener("change", function(){
-    send("702",{Config:"[file_cfg_sw = "+(this.checked?1:0)+"]"});
+    if(!send("702",{Config:"[file_cfg_sw = "+(this.checked?1:0)+"]"})) this.checked=!this.checked;
   });
   $("ctl-pos-input").addEventListener("change", function(){
     if(!this.checked) renderStatus();
@@ -1263,7 +1344,7 @@
     log("sys","星历加注使能"+(this.checked?"开":"关")+"（未发送）");
   });
   $("ctl-net-query").addEventListener("click", function(){
-    send("736",{iDevRunRequest:1,iDevEmitRequest:1,iDevRcvRequest:1,iDevWarnRequest:1,iDevModeRequest:1,iDevPowerGearRequest:1,iDevSpeedGearRequest:1});
+    send("632",{sNetSet:"NETSET"});
   });
   $("ctl-lock-open").addEventListener("click", function(){
     $("ctl-filecfg-check").checked=true;
