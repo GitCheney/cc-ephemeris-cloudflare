@@ -114,10 +114,12 @@ res = await get("/control");
 const ctlHtml = await res.text();
 ok(res.status === 200, "/control 200");
 for (const kw of ["设备控制", "系统状态", "发射模式", "设备类型", "602/625诱骗信号发射",
-  "603/702 信号衰减", "604 信号时延", "位置与设备管理参数", "常用参数操作", "定向驱离", "区域拒止",
-  "圆周运动", "定点诱骗", "便携式诱骗控制", "位置地图", "搜索", "全频点", "任意频点",
+  "603/702 信号衰减", "604 信号时延", "位置与设备管理参数", "常用参数操作", "区域拒止",
+  "便携式诱骗控制", "位置地图", "搜索", "全频点", "任意频点",
   "自动", "模拟位置(显示模式)", "便携式诱骗控制已锁定", "速度挡位", "功率挡位", "修改IP"])
   ok(ctlHtml.includes(kw), `设备控制页含 ${kw}`);
+ok(!ctlHtml.includes('data-tab="expel"') && !ctlHtml.includes('data-tab="circle"') && !ctlHtml.includes('data-tab="fixed"') && (ctlHtml.match(/data-tab=/g) || []).length === 4,
+  "设备控制右栏仅 4 个页签");
 ok(!ctlHtml.includes("ctl-atten-slider") && !ctlHtml.includes("自动补偿时延") && !ctlHtml.includes("查询当前配置"),
   "设备控制页无衰减滑杆/旧文案");
 ok(ctlHtml.includes('id="ctl-net-query" disabled>查询</button>'), "修改IP查询按钮文案");
@@ -132,7 +134,7 @@ ok(readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").includes('
 const ctlJs = readFileSync(pub("/static/control.js"), "utf8");
 for (const kw of ["ws://127.0.0.1:", '"619"', "15000", "window.confirm",
   '"602"', '"603"', '"604"', '"625"', '"702"', "iSwitchEmitAsType",
-  "iFreqSignalEn", "sTsSyncSta", "iDevType", "data-need-conn"])
+"sTsSyncSta", "iDevType", "data-need-conn"])
   ok(ctlJs.includes(kw), `control.js 含 ${kw}`);
 ok(existsSync(pub("/static/control.css")), "control.css 存在");
 ok(readFileSync(pub("/static/control.css"), "utf8").includes("@media (max-width:1180px)"),
@@ -146,6 +148,13 @@ ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::
   "侧边栏无滚动条");
 ok(opticsCss.includes("min-height: 36px") && opticsCss.includes("margin-top: 18px"),
   "侧边栏间距压缩");
+ok(opticsCss.includes("html.sidebar-hidden .sidebar") && opticsCss.includes("html.sidebar-hidden .workspace") &&
+  opticsCss.includes(".sidebar-toggle { display: none; }"),
+  "侧边栏可隐藏且手机端不隐藏");
+const themeJs = readFileSync(pub("/static/theme.js"), "utf8");
+ok(themeJs.includes("sidebar-hidden") && themeJs.includes("data-sidebar-toggle") &&
+  themeJs.includes("localStorage.setItem('sidebar-hidden'"),
+  "侧边栏切换按钮与 localStorage 记忆");
 
 // 后台 B4 开关隐藏: /control 与 /b4 一并 404, 侧边栏入口整组剥离; 恢复后回来
 env.DB.db.prepare("INSERT OR REPLACE INTO state VALUES('b4_page_visible', '0')").run();
