@@ -148,6 +148,9 @@ ok(readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-chip.is-
 ok(ctlJs.includes("ctl-freq-break") && ctlJs.includes("% 15 === 0") &&
   readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-break{flex:0 0 100%"),
   "设备类型每行最多15个频点换行无横向滚动");
+ok(readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-line{flex-wrap:nowrap") &&
+  readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-list{flex:1 1 0"),
+  "设备类型标题与第一行频点同行第二行左对齐");
 ok(ctlJs.includes("renderAttenDelayMean") && ctlJs.includes("dataN") && ctlJs.includes("aFreqInfo") && ctlJs.includes("Object.assign({}, state.freq789"), "衰减/时延 600无数据频点取789合并均值与明细");
 const opticsCss = readFileSync(pub("/static/optics.css"), "utf8");
 ok(opticsCss.includes("scrollbar-width: none") && opticsCss.includes(".sidebar::-webkit-scrollbar"),
