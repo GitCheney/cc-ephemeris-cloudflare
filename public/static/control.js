@@ -113,7 +113,8 @@
     }
     return hasOff;
   }
-  /* 发射类操作 confirm 确认后再发; 未连接一律拦截并提示。
+  /* 未勾选「指令显示」所有操作直接发送无弹窗 (含发射/重启); 勾选后才弹窗显示指令确认。
+   * 未连接一律拦截并提示。
    * 602 开发射先记 pending602, 反馈 652 iState=0/2 时立即切 625 (见 handlePacket);
    * 已切 625 发射时, 602 关发射自动改用 625 关。 */
   function send(code, payload, confirmMsg, opts) {
@@ -136,16 +137,13 @@
       }
     }
     var frame = buildFrame(code, payload);
-    /* 指令帧仅勾选「指令显示」时才出现在弹窗; 未勾选 confirm 只保留简短确认 */
+    /* 仅勾选「指令显示」才弹窗: 显示指令帧 (发射/重启附确认文案), 确认再发送;
+     * 未勾选直接发送无弹窗; 自动/周期/查询帧 opts.silent 勾选也不弹窗 */
     var showCmdEl = $("ctl-show-cmd");
     var showCmd = !!(showCmdEl && showCmdEl.checked);
-    if (confirmMsg && !window.confirm(showCmd ? confirmMsg + "\n\n将发送：" + frame : confirmMsg)) {
-      log("sys", "已取消发送 " + code);
-      return false;
-    }
-    /* 指令显示勾选: 操作指令先弹窗显示帧, 确认再发送; 自动/周期/查询帧 opts.silent 不弹窗 */
-    if (!confirmMsg && !(opts && opts.silent) && showCmd &&
-        !window.confirm("将发送指令 " + code + "：\n\n" + frame + "\n\n确认发送？")) {
+    if (showCmd && !(opts && opts.silent) &&
+        !window.confirm((confirmMsg ? confirmMsg + "\n\n" : "") +
+          "将发送指令 " + code + "：\n\n" + frame + "\n\n确认发送？")) {
       log("sys", "已取消发送 " + code + "（指令显示确认取消）");
       return false;
     }
@@ -306,13 +304,13 @@
     var plain = function (label, value) {
       return item(label, value || "—", value ? "is-ok" : "is-none");
     };
-    var auth = function (label, v) {
-      return item(label, v === 1 ? "已授权" : v === 0 ? "未授权" : "—",
+    var verAuth = function (label, version, v) {
+      return item(label, (version || "—") + " " +
+        (v === 1 ? "已授权" : v === 0 ? "未授权" : "未知"),
         v === 1 ? "is-auth" : v === 0 ? "is-unauth" : "is-none");
     };
-    $("ctl-dev-info").innerHTML = plain("SN", d.sn) + plain("ARM", d.arm) +
-      plain("FPGA", d.fpga) +
-      '<span class="ctl-dev-item">授权</span>' + auth("ARM", d.authA) + auth("FPGA", d.authF);
+    $("ctl-dev-info").innerHTML = plain("SN", d.sn) +
+      verAuth("ARM", d.arm, d.authA) + verAuth("FPGA", d.fpga, d.authF);
   }
   /* ---------- 本地 IP / 配置持久化 (与 B4 页共用同一配置) ---------- */
   var CFG_KEY = "b4-udp-config-v1";
