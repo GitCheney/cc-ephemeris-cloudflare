@@ -1,5 +1,8 @@
 // CC广播星历服务 Cloudflare Worker
-// 数据由 GitHub Actions 每 18 分钟生成并写入 KV，本 Worker 只读 KV 返回。
+// 数据由 GitHub Actions 生成并写入 KV，本 Worker 只读 KV 返回。
+// 同步每 15 分钟一轮 (刻钟对齐): 刻钟后 1 分钟起 HEAD 检查
+// BKG 源文件 ETag, 变化即触发 Actions 同步, 未变化每分钟重试,
+// 刻钟后 7 分钟强制同步。
 // 页面与静态资源由 wrangler [assets] (public/) 托管，与原 FastAPI 版界面一致；
 // 计算型 API (orbit/positions、skyplot、tracks 等) 在浏览器端由
 // public/static/cf-shim.js 计算 (Workers 免费档 CPU 10 ms/请求不够)。
@@ -7,7 +10,8 @@
 // 后台管理 (访问统计/存储管理) 见 worker/admin.js, 统计存 D1、对象存 KV。
 
 import {
-  autoCleanTraffic, b4PageVisible, handleAdmin, recordTraffic, trafficRoute,
+  autoCleanTraffic, b4PageVisible, collectSourceUpdates, fetchMonitorHead,
+  handleAdmin, readStateValue, recordTraffic, trafficRoute, writeStateValue,
 } from "./admin.js";
 
 const SYSTEM_ALIAS = {
@@ -174,24 +178,19 @@ function ephemerisRows(doc, q) {
   return rows;
 }
 
-// 同步节奏与原 FastAPI 版一致: 北京时间 00:00 起的 18 分钟网格
-// (00:00、00:18、00:36、00:54、01:12…)。北京时间零点对应
-// Unix 时间戳 mod 1080 == 360 (UTC+8 偏移 28800 秒, 28800 mod 1080
-// = 720), 故网格点满足 t mod 1080 == 360, 跨小时/跨天自动延续。
-const SYNC_INTERVAL_SECONDS = 18 * 60;
-const SYNC_GRID_OFFSET = 360; // 网格点 Unix 时间戳 mod 1080 的余数
+// 同步每 15 分钟一轮, 刻钟对齐 (北京时间 :00/:15/:30/:45,
+// 与 UTC 分钟相同): 刻钟后 1 分钟起检查源文件 ETag, 变化即
+// 同步, 未变化每分钟重试, 刻钟后 7 分钟强制同步 (见文件下方
+// 定时任务)。next_sync_at 为下一刻钟时刻。
+const SYNC_INTERVAL_MINUTES = 15;
 
-function lastSyncGridAt(nowUnix) {
-  return nowUnix - ((nowUnix - SYNC_GRID_OFFSET) % SYNC_INTERVAL_SECONDS
-    + SYNC_INTERVAL_SECONDS) % SYNC_INTERVAL_SECONDS;
-}
-
-function syncMeta(nowUnix) {
-  const next = lastSyncGridAt(nowUnix) + SYNC_INTERVAL_SECONDS;
+function syncMeta(nowUnix = Math.floor(Date.now() / 1000)) {
+  const nextSyncAt = (Math.floor(nowUnix / 900) + 1) * 900;
   return {
-    interval_minutes: 18,
-    next_sync_at: next,
-    next_sync_in: Math.max(0, next - nowUnix),
+    mode: "quarter-hour-etag",
+    interval_minutes: SYNC_INTERVAL_MINUTES,
+    next_sync_at: nextSyncAt,
+    next_sync_in: nextSyncAt - nowUnix,
   };
 }
 
@@ -491,16 +490,53 @@ const CACHEABLE = /^\/(valid\/[a-z]+\.json|api\/v1\/(export\.json|rinex\/nav|b4(
 
 
 /* ---------------- 定时任务: 同步触发与保活 ----------------
- * 同步节奏为北京时间 00:00 起的 18 分钟网格。GitHub schedule
- * 触发可能延迟或丢弃, 因此由 Worker Cron Trigger 兜底: 每
- * 6 分钟在网格点后 2 分钟起检查 (cron 分钟 2,8,14,…,56),
- * 若快照生成时刻早于最近网格点 (本轮尚未同步), 通过 GitHub
- * API 触发同步 workflow; 触发失败时下一检查点自动重试, 同步
- * 成功后快照越过网格点, 不重复触发。每月另提交一次保活记录,
- * 避免公开仓库因长期无活动被自动禁用定时任务。
+ * 同步每 15 分钟一轮, 刻钟对齐 (北京时间 :00/:15/:30/:45,
+ * UTC 分钟相同)。Worker Cron 每 1 分钟触发 (每天 1440 次;
+ * Workers 免费档 5 个 Cron Trigger/账号、100,000 请求/天,
+ * 本 Worker 用 2 个 trigger, 1440 次调用远低于额度), 内部
+ * 按窗口判定, 窗口外直接返回:
+ * - 刻钟后 1 分钟起 (窗口 = 刻钟后 1..7 分钟) HEAD 检查
+ *   BKG brdc_last.rnx.Z 的 ETag (无 ETag 时用
+ *   Last-Modified+Content-Length 组合指纹), 与 D1 state 表
+ *   key=bkg_brdc_etag 记录的上次指纹比较, 变化立即通过
+ *   GitHub API 触发同步 workflow。
+ * - 指纹未变 (或 HEAD 失败取不到指纹) 每 1 分钟重试, 至
+ *   刻钟后 7 分钟强制同步, 无论指纹是否变化。源站标称
+ *   15 分钟滚动更新但时刻不固定, 1..7 分钟窗口覆盖源站
+ *   生成延迟, 不抓旧文件白跑, 也不无限等待。
+ *
+ * 防漏/防重复:
+ * - 状态记录 {etag, dispatched_at, window_start} (JSON 存
+ *   D1 state 表), window_start 为本轮刻钟时刻。同一窗口
+ *   已 dispatch 过 (window_start 相同) 直接返回, 每窗口
+ *   只触发一次。
+ * - dispatch 请求失败 (网络错误/非 2xx) 不记录状态, 窗口
+ *   内下一分钟重试; 若在强制点 (+7 分钟) 仍失败, 下一
+ *   窗口指纹仍与旧记录不同 (或到其 +7 分钟强制点) 会再
+ *   触发, 不永久漏同步。
+ * - dispatch 成功才记录新指纹 (pending)。若同步运行失败
+ *   快照未落地 (快照生成时刻早于 dispatched_at), 下一
+ *   窗口 +1 分钟即重新触发, 不等指纹变化或强制点。
+ * - 强制同步同样记录指纹; HEAD 失败时保留旧指纹记录,
+ *   避免下轮把同一指纹误判为变化 (强制点本就会同步,
+ *   无漏同步风险)。
+ * - D1 不可用时以进程内记录防重复; 两者皆无且本窗口内
+ *   已有新快照落地 (生成时刻 >= 刻钟时刻) 时跳过, 避免
+ *   窗口内重复触发 (workflow 另有 concurrency 串行保护)。
+ * NavIC 多源补充 (WRD 日文件/单站小时文件) 随每轮同步
+ * 执行, 15 分钟节奏下新鲜度优于此前 18 分钟网格; 其更新
+ * 不体现在 brdc_last 指纹上, 由每轮强制点保证至少每
+ * 15 分钟刷新一次。
+ * Actions schedule 另保留刻钟后 2 分钟的备份触发 (见
+ * sync.yml), 防 Worker Cron 整体失效。每月另提交一次
+ * 保活记录, 避免公开仓库因长期无活动被自动禁用定时任务。
  * 需要 Worker Secret: GITHUB_TOKEN (公开仓 Contents/Actions 读写)。
  */
 const GITHUB_REPO = "GitCheney/cc-ephemeris-cloudflare";
+const BKG_BRDC_URL = "https://igs.bkg.bund.de/root_ftp/NTRIP/BRDC/brdc_last.rnx.Z";
+const SYNC_STATE_KEY = "bkg_brdc_etag";
+const SYNC_WINDOW_FIRST_MINUTE = 1; // 刻钟后第 1 分钟首次查 ETag
+const SYNC_WINDOW_FORCE_MINUTE = 7; // 刻钟后第 7 分钟强制同步
 
 async function githubApi(env, path, options = {}) {
   return fetch(`https://api.github.com/repos/${GITHUB_REPO}${path}`, {
@@ -514,17 +550,67 @@ async function githubApi(env, path, options = {}) {
   });
 }
 
-async function triggerSyncIfStale(env) {
+// HEAD 取源文件指纹: 优先 ETag, 无 ETag 用 Last-Modified+长度组合;
+// 请求失败或两者皆无时返回 null (窗口内下一分钟重试, 强制点照常同步)。
+// 与更新监测共用同一次 HEAD (fetchMonitorHead), 不重复请求源站。
+async function fetchBkgFingerprint() {
+  const head = await fetchMonitorHead(BKG_BRDC_URL);
+  return head ? head.fingerprint : null;
+}
+
+// 进程内最近一次 dispatch 记录: D1 写失败时作防重复兜底
+// (isolate 回收后失效, 以 D1 记录为准, 仅降级不漏同步)。
+let memorySyncState = null;
+
+// brdcHead 为本轮更新监测已取的 HEAD 结果 (scheduled 每分钟取一次,
+// 同步窗口检查直接复用, 不再重复 HEAD); 未传入时窗口内自行取。
+async function triggerQuarterHourSync(env, brdcHead = undefined) {
   if (!env.GITHUB_TOKEN) return;
-  const health = await readDoc(env, "health");
   const nowUnix = Math.floor(Date.now() / 1000);
-  // 本轮网格已同步 (快照生成时刻不早于最近网格点) 则不触发;
-  // 无快照或快照停留在上一网格之前时触发, 失败后每 6 分钟重试。
-  if (health && (health.generated_at_unix || 0) >= lastSyncGridAt(nowUnix)) return;
-  await githubApi(env, "/actions/workflows/sync.yml/dispatches", {
+  const windowStart = Math.floor(nowUnix / 900) * 900;
+  const offsetMinute = Math.floor((nowUnix - windowStart) / 60);
+  // 窗口外 (刻钟当分钟与刻钟后 8..14 分钟) 直接返回
+  if (offsetMinute < SYNC_WINDOW_FIRST_MINUTE
+    || offsetMinute > SYNC_WINDOW_FORCE_MINUTE) return;
+
+  const [health, fingerprint, stateRaw] = await Promise.all([
+    readDoc(env, "health"),
+    brdcHead !== undefined
+      ? Promise.resolve(brdcHead ? brdcHead.fingerprint : null)
+      : fetchBkgFingerprint(),
+    readStateValue(env, SYNC_STATE_KEY),
+  ]);
+  const snapshotAt = health?.generated_at_unix || 0;
+  let state = null;
+  try { state = stateRaw ? JSON.parse(stateRaw) : null; } catch { state = null; }
+  if (memorySyncState
+    && (memorySyncState.dispatched_at || 0) > (state?.dispatched_at || 0)) {
+    state = memorySyncState;
+  }
+  // 本窗口已触发过: 不重复
+  if (state?.window_start === windowStart) return;
+  // 无状态记录但本窗口已有新快照落地 (备份 schedule/手动同步): 不重复
+  if (!state && snapshotAt >= windowStart) return;
+
+  const changed = fingerprint !== null && fingerprint !== state?.etag;
+  // 上一窗口 dispatch 后快照仍未落地: 同步失败, 本窗口立即重试
+  const lost = (state?.dispatched_at || 0) > snapshotAt;
+  const force = offsetMinute >= SYNC_WINDOW_FORCE_MINUTE;
+  if (!changed && !lost && !force) return; // 未变化: 等下一分钟重试
+
+  const res = await githubApi(env, "/actions/workflows/sync.yml/dispatches", {
     method: "POST",
     body: JSON.stringify({ ref: "main" }),
-  });
+  }).catch(() => null);
+  // dispatch 失败不记录状态, 窗口内下一分钟 (或下一窗口) 重试, 不漏同步
+  if (!res || !res.ok) return;
+  memorySyncState = {
+    // HEAD 失败时保留旧指纹, 避免下轮误判变化; 强制点保证不漏同步
+    etag: fingerprint ?? state?.etag ?? null,
+    dispatched_at: nowUnix,
+    window_start: windowStart,
+  };
+  await writeStateValue(env, SYNC_STATE_KEY, JSON.stringify(memorySyncState));
 }
 
 async function monthlyKeepalive(env) {
@@ -548,9 +634,21 @@ export default {
     if (event.cron === "17 3 1 * *") {
       ctx.waitUntil(monthlyKeepalive(env));
     } else {
-      ctx.waitUntil(triggerSyncIfStale(env));
-      // 后台自动清理开启时, 随定时任务删除过期访问统计
-      ctx.waitUntil(autoCleanTraffic(env).catch(() => {}));
+      // 每分钟: 先取 brdc_last HEAD (同步窗口检查与更新监测共用),
+      // 同步判定优先执行, 监测采集随后且失败不阻断同步。
+      ctx.waitUntil((async () => {
+        const brdcHead = await fetchMonitorHead(BKG_BRDC_URL).catch(() => null);
+        await triggerQuarterHourSync(env, brdcHead).catch(() => {});
+        await collectSourceUpdates(
+          env, Math.floor(Date.now() / 1000), brdcHead,
+        ).catch(() => {});
+      })());
+      // 后台自动清理开启时, 随定时任务删除过期访问统计;
+      // Cron 每分钟触发, 清理每小时一次足够 (整点后 8 分钟,
+      // 避开同步窗口)
+      if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() === 8) {
+        ctx.waitUntil(autoCleanTraffic(env).catch(() => {}));
+      }
     }
   },
 
@@ -829,7 +927,7 @@ async function handleRequest(request, env) {
     if (path === "/api/v1/sync") {
       // Cloudflare 版同步由 GitHub Actions 定时触发, 无手动触发入口
       return jsonResponse(
-        { detail: "Cloudflare 版不支持手动同步, 由 GitHub Actions 每 18 分钟自动同步" },
+        { detail: "Cloudflare 版不支持手动同步, 每 15 分钟由 GitHub Actions 自动同步" },
         501,
       );
     }

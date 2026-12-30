@@ -58,6 +58,16 @@ const SCHEMA = [
    ) WITHOUT ROWID`,
   "CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS login_nonces (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)",
+  // 数据源更新监测: 只记指纹变化事件, 保留 7 天 (见 collectSourceUpdates)
+  `CREATE TABLE IF NOT EXISTS source_updates (
+     source TEXT NOT NULL,
+     detected_at INTEGER NOT NULL,
+     last_modified INTEGER,
+     etag TEXT,
+     size INTEGER,
+     PRIMARY KEY (source, detected_at)
+   )`,
+  "CREATE INDEX IF NOT EXISTS idx_source_updates_time ON source_updates (detected_at)",
 ];
 
 /* ---------------- 基础工具 ---------------- */
@@ -247,6 +257,34 @@ export async function b4PageVisible(env) {
   }
 }
 
+// 通用 state key/value 读写 (同步状态复用既有 state 表)。
+// D1 不可用时读返回 null、写静默失败, 调用方按无记录降级处理。
+export async function readStateValue(env, key) {
+  if (!env.DB) return null;
+  try {
+    await ensureDb(env);
+    const row = await env.DB.prepare(
+      "SELECT value FROM state WHERE key=?",
+    ).bind(key).first();
+    return row?.value ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeStateValue(env, key, value) {
+  if (!env.DB) return false;
+  try {
+    await ensureDb(env);
+    await env.DB.prepare(
+      "INSERT INTO state VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    ).bind(key, value).run();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function recordTraffic(request, env, routeInfo, status, elapsedMs, download) {
   if (!env.DB || !routeInfo) return;
   await ensureDb(env);
@@ -339,7 +377,7 @@ function adminShell(title, login, body) {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
   <title>${title} · CC广播星历服务</title>
-  <link rel="stylesheet" href="/static/admin.css?v=20261230">
+  <link rel="stylesheet" href="/static/admin.css?v=20261230b">
   <script src="/static/theme.js?v=202612180045" defer></script>
 </head>
 <body>
@@ -350,7 +388,7 @@ function adminShell(title, login, body) {
     </a>
     <nav aria-label="后台操作">
       <a href="/">返回总览</a>
-      ${login ? "" : '<a href="/admin">访问分析</a><a href="/admin/storage">存储管理</a><a href="/admin/sources">数据源</a><a href="/admin/apis">API 接口</a>'}
+      ${login ? "" : '<a href="/admin">访问分析</a><a href="/admin/storage">存储管理</a><a href="/admin/sources">数据源</a><a href="/admin/monitor">更新监测</a><a href="/admin/apis">API 接口</a>'}
       <button type="button" data-theme-toggle aria-label="切换深浅色" title="切换深浅色">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
       </button>
@@ -565,7 +603,7 @@ function dataSources(nowUnix) {
     {
       name: "BKG 实时广播星历 brdc_last.rnx.Z",
       purpose: "主数据源，覆盖 GPS / BDS / Galileo / GLONASS / QZSS（不含 NavIC）",
-      frequency: "源站约每 15 分钟滚动更新；本服务每 18 分钟同步拉取",
+      frequency: "源站约每 15 分钟滚动更新；本服务每 15 分钟同步一次（刻钟后 1 分钟起检查源文件 ETag，变化即同步，未变化每分钟重试，刻钟后 7 分钟强制同步）",
       template: null,
       urls: [{
         label: "固定地址",
@@ -603,6 +641,260 @@ function dataSources(nowUnix) {
 }
 
 
+/* ---------------- 数据源更新监测 (后台) ----------------
+ * 记录每个数据源实际更新时刻, 用于评估同步规则 (刻钟后 1 分钟
+ * 查 ETag、7 分钟强制) 是否需要优化。采集复用 Worker 每 1 分钟
+ * Cron: brdc_last 每分钟检查 (与同步窗口检查共用同一次 HEAD,
+ * 由 index.js 传入结果, 不重复请求); 其余源每 5 分钟检查一次。
+ * 只记指纹 (ETag, 无则 Last-Modified+长度; 含 URL 以识别日文件/
+ * 小时文件换名) 变化事件到 source_updates, 不记每次检查; 首轮
+ * 观察只作基线不计事件。保留 7 天, 每小时清理一次。监测失败
+ * 一律忽略, 不阻断同步 dispatch。
+ * 小时 _IN 监测最近完整小时文件: 当前小时文件在整点后才生成,
+ * 监测它永远 404 且换名后漏检; 完整小时文件出现时刻即其生成
+ * 延迟, 正是要测的量。日文件监测当天 (UTC) 文件。
+ * D1 写量: 变化事件 brdc 约 96/天、WRD 日文件各约 24/天、
+ * 小时文件各约 24/天, 合计约 200 行/天, 另每次变化更新一条
+ * state 指纹, 远低于 D1 免费 100,000 行写/天。 */
+const MONITOR_RETENTION_SECONDS = 7 * 86400;
+const MONITOR_WINDOW_SECONDS = 48 * 3600;
+const MONITOR_SOURCES = [
+  { id: "brdc_last", name: "BKG brdc_last 主源", period: 900, checkMinutes: 1,
+    url: () => "https://igs.bkg.bund.de/root_ftp/NTRIP/BRDC/brdc_last.rnx.Z" },
+  { id: "wrd_r", name: "WRD_R 日文件", period: 3600, checkMinutes: 5,
+    url: (nowUnix) => dailyUrl("R", new Date(nowUnix * 1000)) },
+  { id: "wrd_s", name: "WRD_S 日文件", period: 3600, checkMinutes: 5,
+    url: (nowUnix) => dailyUrl("S", new Date(nowUnix * 1000)) },
+  { id: "cibg_in", name: "CIBG00IDN 小时 _IN", period: 3600, checkMinutes: 5,
+    url: (nowUnix) => hourlyUrl("CIBG00IDN", new Date((nowUnix - 3600) * 1000)) },
+  { id: "krgg_in", name: "KRGG00ATF 小时 _IN", period: 3600, checkMinutes: 5,
+    url: (nowUnix) => hourlyUrl("KRGG00ATF", new Date((nowUnix - 3600) * 1000)) },
+];
+
+// HEAD 取源文件指纹与元数据; 失败/无指纹返回 null。
+// index.js 同步检查与监测共用此函数, 同一轮只发一次 HEAD。
+export async function fetchMonitorHead(url) {
+  try {
+    const res = await fetch(url, {
+      method: "HEAD",
+      headers: { "user-agent": "cc-ephemeris-worker" },
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout
+        ? AbortSignal.timeout(5000) : undefined,
+    });
+    if (!res.ok) return null;
+    const etag = res.headers.get("etag");
+    const modifiedRaw = res.headers.get("last-modified");
+    const lengthRaw = res.headers.get("content-length");
+    const size = lengthRaw != null && /^\d+$/.test(lengthRaw)
+      ? parseInt(lengthRaw, 10) : null;
+    const modifiedMs = modifiedRaw ? Date.parse(modifiedRaw) : NaN;
+    const fingerprint = etag
+      || (modifiedRaw || size != null ? `${modifiedRaw || ""}|${size ?? ""}` : null);
+    if (!fingerprint) return null;
+    return {
+      etag: etag || null,
+      lastModified: Number.isNaN(modifiedMs) ? null : Math.floor(modifiedMs / 1000),
+      size,
+      fingerprint,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// 采集一轮: brdcHead 为 index.js 本轮已取的 brdc_last HEAD 结果
+// (null 表示取失败, 本轮不记 brdc)。返回 {checked, events}。
+export async function collectSourceUpdates(env, nowUnix, brdcHead = null) {
+  if (!env.DB) return { checked: 0, events: 0 };
+  try {
+    await ensureDb(env);
+    const minute = Math.floor(nowUnix / 60);
+    const due = MONITOR_SOURCES.filter(
+      (s) => s.checkMinutes === 1 || minute % s.checkMinutes === 0,
+    );
+    const heads = await Promise.all(due.map(async (source) => {
+      const url = source.url(nowUnix);
+      const head = source.id === "brdc_last"
+        ? brdcHead
+        : await fetchMonitorHead(url);
+      return { source, url, head };
+    }));
+    const keys = ["monitor_started_at",
+      ...due.map((s) => `monitor_fp:${s.id}`)];
+    const rows = (await env.DB.prepare(
+      `SELECT key, value FROM state WHERE key IN (${keys.map(() => "?").join(",")})`,
+    ).bind(...keys).all()).results;
+    const state = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    const writes = [];
+    if (!state.monitor_started_at) {
+      writes.push(env.DB.prepare(
+        "INSERT OR IGNORE INTO state VALUES('monitor_started_at', ?)",
+      ).bind(String(nowUnix)));
+    }
+    let events = 0;
+    for (const { source, url, head } of heads) {
+      if (!head) continue;
+      // 指纹含 URL: 日文件/小时文件换名即新文件出现, 计一次更新
+      const fingerprint = `${url}|${head.fingerprint}`;
+      const prev = state[`monitor_fp:${source.id}`];
+      if (prev === fingerprint) continue;
+      if (prev != null) { // 首轮观察只作基线, 不计事件
+        writes.push(env.DB.prepare(
+          "INSERT OR IGNORE INTO source_updates VALUES(?, ?, ?, ?, ?)",
+        ).bind(source.id, nowUnix, head.lastModified, head.etag, head.size));
+        events += 1;
+      }
+      writes.push(env.DB.prepare(
+        "INSERT INTO state VALUES(?, ?) "
+        + "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      ).bind(`monitor_fp:${source.id}`, fingerprint));
+    }
+    // 保留 7 天: 每小时清理一次 (整点后 8 分钟, 与统计清理同节奏)
+    if (new Date(nowUnix * 1000).getUTCMinutes() === 8) {
+      writes.push(env.DB.prepare(
+        "DELETE FROM source_updates WHERE detected_at < ?",
+      ).bind(nowUnix - MONITOR_RETENTION_SECONDS));
+    }
+    if (writes.length) await env.DB.batch(writes);
+    return { checked: due.length, events };
+  } catch {
+    return { checked: 0, events: 0 }; // 监测失败不阻断同步
+  }
+}
+
+function monitorEventTime(event) {
+  return event.last_modified || event.detected_at;
+}
+
+// 延迟 = 事件时刻 (源站 Last-Modified 优先, 无则检测时刻) 距
+// 最近刻钟 (brdc) / 整点 (其余) 的分钟数; 间隔 = 与上次事件
+// 时刻差 (首个事件用窗口前最近一条作上次, 无则不计)。
+function monitorStats(events, prev, period) {
+  const delays = events.map(
+    (e) => (monitorEventTime(e) % period) / 60,
+  );
+  const intervals = [];
+  let last = prev ? monitorEventTime(prev) : null;
+  for (const event of events) {
+    const at = monitorEventTime(event);
+    if (last != null) intervals.push((at - last) / 60);
+    last = at;
+  }
+  const avg = (list) => (list.length
+    ? list.reduce((a, b) => a + b, 0) / list.length : null);
+  const max = (list) => (list.length ? Math.max(...list) : null);
+  return {
+    count: events.length,
+    delays,
+    intervals,
+    avgDelay: avg(delays),
+    maxDelay: max(delays),
+    avgInterval: avg(intervals),
+    maxInterval: max(intervals),
+    over7: delays.filter((d) => d > 7).length,
+  };
+}
+
+function fmtMinutes(value) {
+  return value == null ? "—" : `${value.toFixed(1)} 分钟`;
+}
+
+function fmtDuration(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} 小时 ${minutes % 60} 分钟`;
+  return `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
+}
+
+async function monitorPage(env, nowUnix) {
+  await ensureDb(env);
+  const since = nowUnix - MONITOR_WINDOW_SECONDS;
+  const events = (await env.DB.prepare(
+    "SELECT source, detected_at, last_modified, etag, size "
+    + "FROM source_updates WHERE detected_at >= ? ORDER BY detected_at ASC",
+  ).bind(since).all()).results;
+  // 窗口前最近一条 (每源): 算窗口内首个事件的间隔
+  const prevRows = (await env.DB.prepare(
+    "SELECT source, detected_at, last_modified FROM source_updates "
+    + "WHERE detected_at < ? AND (source, detected_at) IN "
+    + "(SELECT source, MAX(detected_at) FROM source_updates "
+    + "WHERE detected_at < ? GROUP BY source)",
+  ).bind(since, since).all()).results;
+  const prevBySource = Object.fromEntries(prevRows.map((r) => [r.source, r]));
+  const startedRow = await env.DB.prepare(
+    "SELECT value FROM state WHERE key='monitor_started_at'",
+  ).first();
+  const startedAt = parseInt(startedRow?.value || "0", 10) || null;
+
+  const sections = MONITOR_SOURCES.map((source) => {
+    const list = events.filter((e) => e.source === source.id);
+    const stats = monitorStats(list, prevBySource[source.id], source.period);
+    const periodMinutes = source.period / 60;
+    // 散点: x=近 48 小时时刻, y=延迟分钟 (0..周期), 红虚线为 7 分钟
+    const plotW = 660;
+    const plotH = 120;
+    const x = (at) => 78 + (at - since) / MONITOR_WINDOW_SECONDS * plotW;
+    const y = (delay) => 16 + (1 - delay / periodMinutes) * plotH;
+    const points = list.map((event, i) => {
+      const delay = stats.delays[i];
+      const at = monitorEventTime(event);
+      return `<circle class="${delay > 7 ? "over" : ""}" cx="${x(event.detected_at).toFixed(1)}" cy="${y(delay).toFixed(1)}" r="3"><title>${beijingStamp(at)} 延迟 ${delay.toFixed(1)} 分钟</title></circle>`;
+    }).join("\n            ");
+    const xLabels = [since, since + 86400, nowUnix].map((at, i) => {
+      const p = beijingParts(at);
+      return `<text x="${x(at).toFixed(1)}" y="156">${p.md} ${p.hm}</text>`;
+    }).join("\n            ");
+    const rows = [...list].reverse().slice(0, 40).map((event, i) => {
+      const index = list.length - 1 - i;
+      const interval = index === 0 && !prevBySource[source.id]
+        ? null : stats.intervals[index - (prevBySource[source.id] ? 0 : 1)];
+      const etag = event.etag
+        ? `<span title="${escapeHtml(event.etag)}">${escapeHtml(event.etag.slice(0, 18))}</span>`
+        : "—";
+      return `<tr><td>${beijingStamp(event.detected_at)}</td>`
+        + `<td>${event.last_modified ? beijingStamp(event.last_modified) : "—"}</td>`
+        + `<td>${stats.delays[index].toFixed(1)}</td>`
+        + `<td>${interval == null ? "—" : interval.toFixed(1)}</td>`
+        + `<td>${event.size == null ? "—" : fmtSize(event.size)}</td>`
+        + `<td>${etag}</td></tr>`;
+    }).join("\n          ");
+    return `    <section class="glass monitor">
+      <h2>${escapeHtml(source.name)}</h2>
+      <p>每 ${source.checkMinutes} 分钟检测 · 近 48 小时更新 ${stats.count} 次 · 平均延迟 ${fmtMinutes(stats.avgDelay)} · 最大延迟 ${fmtMinutes(stats.maxDelay)} · 平均间隔 ${fmtMinutes(stats.avgInterval)} · 最大间隔 ${fmtMinutes(stats.maxInterval)} · 超 7 分钟 ${stats.over7} 次</p>
+      <div class="scroll" tabindex="0" role="region" aria-label="${escapeHtml(source.name)} 延迟散点">
+        <svg class="chart monitor-chart" viewBox="0 0 760 168" role="img" aria-label="${escapeHtml(source.name)} 近 48 小时更新延迟散点">
+            <path d="M78 16H738"/><path d="M78 ${16 + plotH}H738"/>
+            <path class="threshold" d="M78 ${y(7).toFixed(1)}H738"/>
+            <text x="69" y="20">${periodMinutes}</text>
+            <text x="69" y="${(y(7) + 4).toFixed(1)}">7</text>
+            <text x="69" y="${16 + plotH + 4}">0</text>
+            ${points}
+            ${xLabels}
+        </svg>
+      </div>
+      <div class="scroll events" tabindex="0" role="region" aria-label="${escapeHtml(source.name)} 更新事件">
+        <table><thead><tr><th>检测时刻</th><th>源站更新时刻</th><th>延迟(分钟)</th><th>间隔(分钟)</th><th>大小</th><th>ETag</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="6">暂无更新事件（数据积累中）</td></tr>'}</tbody>
+        </table>
+      </div>
+      ${list.length > 40 ? `<p>事件表仅显示最近 40 条，共 ${list.length} 条；汇总与散点含全部。</p>` : ""}
+    </section>`;
+  }).join("\n");
+
+  const body = `  <main class="dashboard">
+    <div class="heading">
+      <div><h1>更新监测</h1><p>北京时间 · ${beijingStamp(nowUnix)} · ${startedAt
+        ? `开始记录 ${beijingStamp(startedAt)}，已积累 ${fmtDuration(nowUnix - startedAt)}`
+        : "尚未开始记录，部署后首轮定时任务自动开始"}</p></div>
+      <div class="tools"><a href="/admin/sources">数据源</a><a class="refresh" href="/admin/monitor">刷新</a></div>
+    </div>
+${sections}
+    <footer>近 48 小时数据，事件保留 7 天。只记录指纹变化事件，首轮观察为基线不计。延迟为源站更新时刻（Last-Modified，无则检测时刻）距最近刻钟（brdc_last）或整点（其余源）的分钟数；超 7 分钟指延迟超过 7 分钟的次数，对 brdc_last 即更新落在同步强制窗口之外的次数。brdc_last 每分钟检测，其余源每 5 分钟检测，检测时刻有相应粒度；小时 _IN 监测最近完整小时文件，其出现时刻即生成延迟。</footer>
+  </main>`;
+  return htmlResponse(adminShell("更新监测", false, body));
+}
+
 /* ---------------- API 接口总览 (后台) ----------------
  * 公开 API 页 (/api-docs) 只展示有效星历 JSON 与 B4 加注帧两组;
  * 其余接口文档在此总览。接口本身不做鉴权改动, 只是文档位置调整。 */
@@ -612,7 +904,7 @@ const API_GROUPS = [
     note: "健康检查、统计与同步状态。",
     endpoints: [
       { method: "GET", path: "/api/v1/health", example: "/api/v1/health",
-        desc: "服务健康状态：有效星历数量、快照年龄、服务运行时长与下次同步时间。快照超过 1 小时未更新时返回 degraded 与 HTTP 503。",
+        desc: "服务健康状态：有效星历数量、快照年龄、服务运行时长与同步机制（每 15 分钟）。快照超过 1 小时未更新时返回 degraded 与 HTTP 503。",
         params: "无参数", resp: "JSON，含 status、valid_count、snapshot_age_seconds、uptime_seconds、sync 等字段。" },
       { method: "GET", path: "/api/v1/stats", example: "/api/v1/stats",
         desc: "星历统计：各系统记录数、最近 24 小时逐小时接收量等。",
@@ -621,10 +913,10 @@ const API_GROUPS = [
         desc: "系统清单：GPS、BDS、GAL、GLO、QZSS、NAVIC 各系统卫星与有效星历数量。",
         params: "无参数", resp: "JSON 系统列表。" },
       { method: "GET", path: "/api/v1/sync/status", example: "/api/v1/sync/status",
-        desc: "同步状态：上次同步时间、快照年龄、有效星历数量、同步间隔与下次同步时间。",
-        params: "无参数", resp: "JSON，含 status、last_sync_at、interval_minutes（18）、next_sync_at。" },
+        desc: "同步状态：上次同步时间、快照年龄、有效星历数量与同步机制。每 15 分钟同步一次（刻钟后 1 分钟起检查源站 ETag、变化即同步、未变化每分钟重试、刻钟后 7 分钟强制同步）。",
+        params: "无参数", resp: "JSON，含 status、last_sync_at、mode（quarter-hour-etag）、interval_minutes（15）、next_sync_at（下一刻钟）与 next_sync_in。" },
       { method: "POST", path: "/api/v1/sync", example: null,
-        desc: "手动同步入口：定时任务每 18 分钟自动同步，不支持手动触发，固定返回 HTTP 501。",
+        desc: "手动同步入口：每 15 分钟自动同步，不支持手动触发，固定返回 HTTP 501。",
         params: "无参数", resp: "JSON 错误说明（501）。" },
     ],
   },
@@ -717,7 +1009,7 @@ ${group.endpoints.map(epRow).join("\n")}
       <div class="tools"><a href="/admin">访问分析</a><a href="/admin/storage">存储管理</a><a href="/admin/sources">数据源</a><a class="refresh" href="/admin/apis">刷新</a></div>
     </div>
 ${sections}
-    <footer>接口本身免鉴权、支持跨域，数据每 18 分钟同步、响应缓存 60 秒；此处仅为文档总览，接口不做鉴权改动。错误响应为 JSON {"detail": "..."}：404 不存在，503 数据未生成或快照过期，501 手动同步不支持。</footer>
+    <footer>接口本身免鉴权、支持跨域，数据在源站更新后自动同步、响应缓存 60 秒；此处仅为文档总览，接口不做鉴权改动。错误响应为 JSON {"detail": "..."}：404 不存在，503 数据未生成或快照过期，501 手动同步不支持。</footer>
   </main>
   <script src="/static/admin-sources.js?v=20261229" defer></script>`;
   return htmlResponse(adminShell("API 接口", false, body));
@@ -1093,6 +1385,10 @@ async function handleAdminInner(request, env) {
 
   if (path === "/admin/apis" && request.method === "GET") {
     return apisPage(now);
+  }
+
+  if (path === "/admin/monitor" && request.method === "GET") {
+    return monitorPage(env, now);
   }
 
   if (path === "/admin/storage" && request.method === "GET") {
