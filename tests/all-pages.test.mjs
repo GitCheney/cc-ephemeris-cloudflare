@@ -322,9 +322,9 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
      cfValidJs.includes("function dateHtml(bj)") &&
      cfValidJs.includes('<span class="y">${bj.slice(0, 5)}</span>') &&
      cfValidJs.includes('title="${esc(epochBj)}"') &&
-     cfValidJs.includes("import('./valid.js?v=20261231e')") &&
-     validHtml.includes("/static/valid.css?v=20261231e") &&
-     validHtml.includes("/static/cf-valid.js?v=20261231e") &&
+     cfValidJs.includes("import('./valid.js?v=20261231f')") &&
+     validHtml.includes("/static/valid.css?v=20261231f") &&
+     validHtml.includes("/static/cf-valid.js?v=20261231f") &&
      validHtml.includes('id="valid-count"') && validHtml.includes("下载 JSON"),
     "拆栏不看同组日期跨午夜也拆六系统全拆含QZSSNavIC左右各半版本号bump");
   const widths = [...validCss.matchAll(/\.split\[data-cols="2"\] th:nth-child\((\d)\) \{ width: ([\d.]+)(%?); \}/g)]
@@ -337,6 +337,12 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
      widths.find(([i]) => i === 8)[1] <= 20.5 &&
      validCss.includes('.split[data-cols="2"] tbody td:nth-child(7) { display: none; width: 0; padding: 0; }'),
     "两栏列宽按可见7列重排合计100数据源归零PRN表头不截断历元接收无空白列");
+  ok(cfValidJs.includes("const B4_SYS = { GPS: 'b4_gps', BDS: 'b4_bds', GLO: 'b4_glo', GAL: 'b4_gal', QZSS: 'b4_qzss', NAVIC: 'b4_navic' };") &&
+     cfValidJs.includes('href="/api/v1/${b4}"') &&
+     readFileSync(pub("/index.html"), "utf8").includes('href="/api/v1/b4_qzss"') &&
+     readFileSync(pub("/index.html"), "utf8").includes('href="/api/v1/b4_navic"') &&
+     readFileSync(pub("/api.html"), "utf8").includes("/api/v1/b4_qzss · /api/v1/b4_navic"),
+    "有效星历六系统区块均显示B4-JSON含QZSSNavIC首页与API页入口齐全");
   ok(cfValidJs.includes("const COLLAPSED_KEY = 'valid-collapsed-systems';") &&
      cfValidJs.includes("collapsedSystems().has(sys)") &&
      cfValidJs.includes("is-collapsed") &&
