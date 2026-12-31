@@ -322,21 +322,24 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
      cfValidJs.includes("function dateHtml(bj)") &&
      cfValidJs.includes('<span class="y">${bj.slice(0, 5)}</span>') &&
      cfValidJs.includes('title="${esc(epochBj)}"') &&
-     cfValidJs.includes("import('./valid.js?v=20261231f')") &&
-     validHtml.includes("/static/valid.css?v=20261231f") &&
-     validHtml.includes("/static/cf-valid.js?v=20261231f") &&
+     cfValidJs.includes("import('./valid.js?v=20261231g')") &&
+     validHtml.includes("/static/valid.css?v=20261231g") &&
+     validHtml.includes("/static/cf-valid.js?v=20261231g") &&
      validHtml.includes('id="valid-count"') && validHtml.includes("下载 JSON"),
     "拆栏不看同组日期跨午夜也拆六系统全拆含QZSSNavIC左右各半版本号bump");
   const widths = [...validCss.matchAll(/\.split\[data-cols="2"\] th:nth-child\((\d)\) \{ width: ([\d.]+)(%?); \}/g)]
     .map((m) => [Number(m[1]), Number(m[2])]);
   ok(widths.length === 8 &&
      widths.reduce((s, [, w]) => s + w, 0) === 100 &&
-     widths.find(([i]) => i === 2)[1] >= 8.5 &&
+     widths.find(([i]) => i === 2)[1] >= 7.5 &&
+     widths.find(([i]) => i === 4)[1] >= 16 &&
      widths.find(([i]) => i === 7)[1] === 0 &&
      widths.find(([i]) => i === 3)[1] <= 21 &&
-     widths.find(([i]) => i === 8)[1] <= 20.5 &&
+     widths.find(([i]) => i === 8)[1] <= 21 &&
+     validCss.includes('.split[data-cols="2"] tbody td { padding: 7px 3px;') &&
+     validCss.includes('.split[data-cols="2"] thead th { padding: 6px 3px;') &&
      validCss.includes('.split[data-cols="2"] tbody td:nth-child(7) { display: none; width: 0; padding: 0; }'),
-    "两栏列宽按可见7列重排合计100数据源归零PRN表头不截断历元接收无空白列");
+    "两栏列宽按可见7列重排合计100数据源归零龄期容纳未来1h13mPRN表头不截断列间距收紧");
   ok(cfValidJs.includes("const B4_SYS = { GPS: 'b4_gps', BDS: 'b4_bds', GLO: 'b4_glo', GAL: 'b4_gal', QZSS: 'b4_qzss', NAVIC: 'b4_navic' };") &&
      cfValidJs.includes('href="/api/v1/${b4}"') &&
      readFileSync(pub("/index.html"), "utf8").includes('href="/api/v1/b4_qzss"') &&
