@@ -628,9 +628,56 @@ def main() -> int:
             print(f"[sync] {sync_result.get('status')}: "
                   f"{sync_result.get('message')}")
             if sync_result.get("status") == "error":
-                # 不上传空/旧快照覆盖 KV，保留上一份可用数据
-                print("[sync] 同步失败，本次不上传 KV", file=sys.stderr)
-                return 1
+                # BKG 主同步失败 (如源站断连): 不直接放弃本轮,
+                # 用上一份快照 + CDDIS 补充源兜底; 有较新记录
+                # 才上传 (generated_at 推进), 无新数据仍退出 1
+                # 保留 KV 上一份, 不伪造新鲜度。
+                print("[sync] 主同步失败, 尝试 CDDIS 兜底",
+                      file=sys.stderr)
+                previous = fetch_previous_valid()
+                if not previous or not args.upload_kv:
+                    return 1
+                now = int(time.time())
+                generated = datetime.datetime.fromtimestamp(
+                    now, datetime.timezone.utc).strftime(
+                        "%Y-%m-%dT%H:%M:%SZ")
+                by_system: dict[str, int] = {}
+                for item in previous.get("items") or []:
+                    by_system[item["sys"]] = \
+                        by_system.get(item["sys"], 0) + 1
+                docs = {
+                    "valid:all": previous,
+                    "health": {
+                        "status": "degraded",
+                        "generated_at": generated,
+                        "generated_at_unix": now,
+                        "valid_count": previous.get("count", 0),
+                        "valid_by_system": by_system,
+                        "sync": {"status": "error",
+                                 "message": sync_result.get("message"),
+                                 "fallback": "cddis"},
+                        "hosting": "github-actions+cloudflare-workers-kv",
+                    },
+                    "meta": {
+                        "generated_at": generated,
+                        "generated_at_unix": now,
+                        "valid_count": previous.get("count", 0),
+                        "valid_by_system": by_system,
+                        "secondary_count":
+                            previous.get("secondary_count", 0),
+                        "keys": ["health", "meta", "valid:all"],
+                    },
+                }
+                added = merge_cddis_supplement(
+                    docs, cddis_supplement_items(time.time()), now)
+                if not added:
+                    print("[sync] CDDIS 无较新记录, 本次不上传 KV",
+                          file=sys.stderr)
+                    return 1
+                docs["valid:all"]["generated_at"] = generated
+                upload_kv(docs)
+                print(f"[sync] CDDIS 兜底上传完成, 并入 {added} 条")
+                return 0
             # NavIC 多源补充：失败只警告跳过，不影响主同步结果
             navic_detail = sync_navic_supplement(store, rinex, conn)
             sync_result.setdefault("sources", {})["navic_supplement"] = \
