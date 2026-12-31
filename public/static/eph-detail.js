@@ -69,6 +69,30 @@ export function fmtParam(v) {
   return String(Number(v.toPrecision(12)));
 }
 
+/**
+ * 改正平均角速度 N = sqrt(mu/a^3) + delta_n (a = sqrt_a^2)。
+ *
+ * RINEX NAV 原始记录只有 sqrt_a 与 delta_n, 没有 N; N 是轨道推算的
+ * 派生量, NavIC 710 加注帧的 N 字段填的正是它。五个开普勒系统
+ * (GPS/北斗/Galileo/QZSS/NavIC) 都有此派生量, 详情统一显示;
+ * GLONASS 是状态向量, 无平均角速度, 不显示。
+ * mu 与轨道推算口径一致 (cf-shim.js MU), 唯 NavIC 取 3.986005e14
+ * 与 Worker b4Navic() 710 填写值逐位一致。sqrt_a 缺失/无效返回 null
+ * (显示 —), delta_n 缺失按 0 计入, 与 710 口径相同。
+ */
+const MEAN_MOTION_MU = {
+  GPS: 3.986005e14, BDS: 3.986004418e14, GAL: 3.986004418e14,
+  QZSS: 3.986004418e14, NAVIC: 3.986005e14,
+};
+export function correctedMeanMotion(sys, params) {
+  const mu = MEAN_MOTION_MU[sys];
+  const sqrtA = Number(params && params.sqrt_a);
+  if (!mu || !Number.isFinite(sqrtA) || sqrtA <= 0) return null;
+  const dn = params.delta_n;
+  return Math.sqrt(mu / Math.pow(sqrtA * sqrtA, 3))
+    + (dn != null && Number.isFinite(Number(dn)) ? Number(dn) : 0);
+}
+
 /* ---------- 参数表: 字段清单与标注 ---------- */
 
 /* 单位与实际存储的口径一致, 不做任何换算 —— 开普勒星座是 SI 基本单位,
@@ -91,6 +115,9 @@ export const PARAM_LABELS = {
   omega: ['ω', '近地点角距', 'rad'],
   m0: ['M0', '平近点角', 'rad'],
   delta_n: ['Δn', '平均角速度改正', 'rad/s'],
+  // N 不是 RINEX 原始字段, 是派生计算值 sqrt(mu/a^3)+delta_n (见 correctedMeanMotion),
+  // 标注「计算」与原始字段区分; NavIC 710 的 N 即此值
+  mean_motion_n: ['N', '改正平均角速度（计算）', 'rad/s', '派生计算值 sqrt(mu/a^3)+Δn, 非 RINEX 原始字段'],
   omega_dot: ['Ω̇', '升交点赤经变化率', 'rad/s'],
   idot: ['IDOT', '轨道倾角变化率', 'rad/s'],
   toe: ['Toe', '星历参考时刻（周内秒）', 's'],
@@ -141,7 +168,7 @@ export const PARAM_LABELS = {
    中没有的键会被跳过; 有键但值为 null 的照列, 显示成 —。 */
 const ORBIT_KEYS = [
   'sqrt_a', 'e', 'i0', 'omega0', 'omega', 'm0',
-  'delta_n', 'omega_dot', 'idot', 'toe',
+  'delta_n', 'mean_motion_n', 'omega_dot', 'idot', 'toe',
 ];
 const HARMONIC_KEYS = ['cuc', 'cus', 'crc', 'crs', 'cic', 'cis'];
 
@@ -232,7 +259,12 @@ function copyCurrentParams(btn) {
   const groups = PARAM_GROUPS[item.sys] || PARAM_GROUPS.GPS;
   const seen = new Set();
   groups.forEach((g) => g.keys.forEach((k) => {
-    if (k in params) { lines.push(`${k}\t${params[k]}`); seen.add(k); }
+    if (k === 'mean_motion_n') {
+      // 派生计算值, 与页面显示一致; 键名与原始字段区分, 不冒充 RINEX 原始值
+      const v = correctedMeanMotion(item.sys, params);
+      if (v != null) lines.push(`${k}\t${v}`);
+      seen.add(k);
+    } else if (k in params) { lines.push(`${k}\t${params[k]}`); seen.add(k); }
   }));
   Object.keys(params).forEach((k) => {
     if (!seen.has(k)) lines.push(`${k}\t${params[k]}`);
@@ -493,7 +525,8 @@ function renderParams() {
   const params = item.params || {};
 
   groups.forEach((group) => {
-    const keys = group.keys.filter((k) => k in params);
+    // mean_motion_n 是派生值不在 params 里, 始终列出 (算不出显示 —)
+    const keys = group.keys.filter((k) => k in params || k === 'mean_motion_n');
     if (!keys.length) return;
 
     const box = document.createElement('div');
@@ -531,7 +564,8 @@ function renderParams() {
 
       const value = document.createElement('span');
       value.className = 'param-value';
-      const text = fmtParam(params[key]);
+      const text = fmtParam(key === 'mean_motion_n'
+        ? correctedMeanMotion(item.sys, params) : params[key]);
       value.textContent = text;
       // 没上报的字段在库里是 null, 显示成 — 而不是 0 —— 这两者含义完全不同
       if (text === '—') value.classList.add('is-missing');
