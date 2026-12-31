@@ -574,20 +574,27 @@ def merge_cddis_supplement(docs: dict[str, dict], supplement: list[dict],
         return 0
     valid_all = docs["valid:all"]
     thresholds = valid_all["filter"]["stale_seconds_by_system"]
+    # 多源合并: 同星同类型 (GAL 分 INAV 主记录/FNAV 次记录) 取最新历元
     by_sv = {item["sv"]: item for item in valid_all["items"]}
+    secondary = {item["sv"]: item
+                 for item in valid_all.get("secondary_items", [])}
     added = 0
     for item in supplement:
         age = now - item["epoch_utc"]
         if age > thresholds.get(item["sys"], 14400):
             continue
-        prev = by_sv.get(item["sv"])
+        target = secondary if item.get("eph_type") == "FNAV" else by_sv
+        prev = target.get(item["sv"])
         if prev is not None and prev["epoch_utc"] >= item["epoch_utc"]:
             continue
         item = dict(item)
         item["age_seconds"] = age
         item["stale"] = False
-        by_sv[item["sv"]] = item
+        target[item["sv"]] = item
         added += 1
+    if secondary:
+        valid_all["secondary_items"] = sorted(
+            secondary.values(), key=lambda i: (i["sys"], i["sv"]))
     if added:
         items = sorted(by_sv.values(), key=lambda i: (i["sys"], i["sv"]))
         valid_all["items"] = items
@@ -704,15 +711,181 @@ def decode_rtcm1020(payload: bytes, now: float) -> dict | None:
     }
 
 
+# --- 全系统星历流解码 (RTCM 1019/1042/1044/1045/1046) ---
+# 字段布局与比例因子按 RTKLIB rtcm3.c decode_type1019/1042/1044/1045/1046。
+# 1041 NavIC 布局待核对, 暂不解码。合并规则: 同星同类型取最新历元,
+# 见 merge_cddis_supplement (多源通用)。首次实测需与 BKG 文件逐字段核对。
+import math
+
+_SC = math.pi  # semicircle -> rad
+
+
+def _kepler_item(sv, sysname, prn, week, toe, toc, epoch_utc, iode,
+                 health, eph_type, params):
+    if not (4000 < params["sqrt_a"] < 7000 and params["e"] < 0.05):
+        return None
+    return {
+        "sv": sv, "sys": sysname, "prn": prn,
+        "sys_epoch_unix": epoch_utc, "epoch_utc": epoch_utc,
+        "week": week, "toe": toe, "toc": toc, "iode": iode,
+        "health": health, "source": "NTRIP_BCEP00", "source_count": 1,
+        "eph_type": eph_type, "params": params,
+    }
+
+
+def _full_week(wire_week, bits, epoch0, toc, now, leap):
+    """wire 周数补全到距 now 最近的整周, 返回 (full_week, epoch_utc)。"""
+    base = epoch0 + wire_week * 604800 + toc - leap
+    span = (1 << bits) * 604800
+    while base - now > span / 2:
+        base -= span
+        wire_week -= 1 << bits
+    while now - base > span / 2:
+        base += span
+        wire_week += 1 << bits
+    return wire_week, int(base)
+
+
+GPS_EPOCH_TS = 315964800  # 1980-01-06 UTC
+BDS_EPOCH_TS = 1136073600  # 2006-01-01 UTC (BDT 起点, BDT=UTC+4)
+
+
+def decode_rtcm_kepler(payload: bytes, now: float) -> dict | None:
+    r = _BitReader(payload)
+    msg = r.u(12)
+    try:
+        if msg == 1019:  # GPS
+            prn = r.u(6); wire = r.u(10); ura = r.u(4); code = r.u(2)
+            idot = r.s(14) * 2**-43 * _SC; iode = r.u(8)
+            toc = r.u(16) * 16.0
+            af2 = r.s(8) * 2**-55; af1 = r.s(16) * 2**-43
+            af0 = r.s(22) * 2**-31; iodc = r.u(10)
+            crs = r.s(16) * 2**-5; deln = r.s(16) * 2**-43 * _SC
+            m0 = r.s(32) * 2**-31 * _SC; cuc = r.s(16) * 2**-29
+            e = r.u(32) * 2**-33; cus = r.s(16) * 2**-29
+            sqrt_a = r.u(32) * 2**-19; toe = r.u(16) * 16.0
+            cic = r.s(16) * 2**-29; omg0 = r.s(32) * 2**-31 * _SC
+            cis = r.s(16) * 2**-29; i0 = r.s(32) * 2**-31 * _SC
+            crc = r.s(16) * 2**-5; omg = r.s(32) * 2**-31 * _SC
+            omgd = r.s(24) * 2**-43 * _SC; tgd = r.s(8) * 2**-31
+            health = r.u(6); l2p = r.u(1); fit = r.u(1)
+            week, epoch = _full_week(wire, 10, GPS_EPOCH_TS, toc, now, 18)
+            return _kepler_item(f"G{prn:02d}", "GPS", prn, week, toe, toc,
+                                epoch, iode, health, "", {
+                "sqrt_a": sqrt_a, "e": e, "i0": i0, "omega0": omg0,
+                "omega": omg, "m0": m0, "delta_n": deln, "omega_dot": omgd,
+                "idot": idot, "af0": af0, "af1": af1, "af2": af2,
+                "crs": crs, "crc": crc, "cuc": cuc, "cus": cus,
+                "cic": cic, "cis": cis, "health": health, "ura": ura,
+                "l2_codes": code, "l2_pflag": l2p, "wire_week": wire,
+                "iode": iode, "iodc": iodc, "aodo": 0, "tgd": tgd,
+                "fit_interval": fit})
+        if msg == 1044:  # QZSS, prn 为 193 起的偏移
+            prn = r.u(4) + 192
+            toc = r.u(16) * 16.0
+            af2 = r.s(8) * 2**-55; af1 = r.s(16) * 2**-43
+            af0 = r.s(22) * 2**-31; iode = r.u(8)
+            crs = r.s(16) * 2**-5; deln = r.s(16) * 2**-43 * _SC
+            m0 = r.s(32) * 2**-31 * _SC; cuc = r.s(16) * 2**-29
+            e = r.u(32) * 2**-33; cus = r.s(16) * 2**-29
+            sqrt_a = r.u(32) * 2**-19; toe = r.u(16) * 16.0
+            cic = r.s(16) * 2**-29; omg0 = r.s(32) * 2**-31 * _SC
+            cis = r.s(16) * 2**-29; i0 = r.s(32) * 2**-31 * _SC
+            crc = r.s(16) * 2**-5; omg = r.s(32) * 2**-31 * _SC
+            omgd = r.s(24) * 2**-43 * _SC; idot = r.s(14) * 2**-43 * _SC
+            code = r.u(2); wire = r.u(10); ura = r.u(4); health = r.u(6)
+            tgd = r.s(8) * 2**-31; iodc = r.u(10); fit = r.u(1)
+            week, epoch = _full_week(wire, 10, GPS_EPOCH_TS, toc, now, 18)
+            sv = f"J{prn - 192:02d}"
+            return _kepler_item(sv, "QZSS", prn - 192, week, toe, toc,
+                                epoch, iode, health, "", {
+                "sqrt_a": sqrt_a, "e": e, "i0": i0, "omega0": omg0,
+                "omega": omg, "m0": m0, "delta_n": deln, "omega_dot": omgd,
+                "idot": idot, "af0": af0, "af1": af1, "af2": af2,
+                "crs": crs, "crc": crc, "cuc": cuc, "cus": cus,
+                "cic": cic, "cis": cis, "health": health, "ura": ura,
+                "wire_week": wire, "iode": iode, "iodc": iodc,
+                "aodo": 0, "tgd": tgd})
+        if msg == 1042:  # BDS D1/D2
+            prn = r.u(6); wire = r.u(13); ura = r.u(4)
+            idot = r.s(14) * 2**-43 * _SC; aode = r.u(5)
+            toc = r.u(17) * 8.0
+            af2 = r.s(11) * 2**-66; af1 = r.s(22) * 2**-50
+            af0 = r.s(24) * 2**-33; aodc = r.u(5)
+            crs = r.s(18) * 2**-6; deln = r.s(16) * 2**-43 * _SC
+            m0 = r.s(32) * 2**-31 * _SC; cuc = r.s(18) * 2**-31
+            e = r.u(32) * 2**-33; cus = r.s(18) * 2**-31
+            sqrt_a = r.u(32) * 2**-19; toe = r.u(17) * 8.0
+            cic = r.s(18) * 2**-31; omg0 = r.s(32) * 2**-31 * _SC
+            cis = r.s(18) * 2**-31; i0 = r.s(32) * 2**-31 * _SC
+            crc = r.s(18) * 2**-6; omg = r.s(32) * 2**-31 * _SC
+            omgd = r.s(24) * 2**-43 * _SC
+            tgd1 = r.s(10) * 1e-10; tgd2 = r.s(10) * 1e-10
+            health = r.u(1)
+            week, epoch = _full_week(wire, 13, BDS_EPOCH_TS, toc, now, 4)
+            return _kepler_item(f"C{prn:02d}", "BDS", prn, week, toe, toc,
+                                epoch, aode, health, "", {
+                "sqrt_a": sqrt_a, "e": e, "i0": i0, "omega0": omg0,
+                "omega": omg, "m0": m0, "delta_n": deln, "omega_dot": omgd,
+                "idot": idot, "af0": af0, "af1": af1, "af2": af2,
+                "crs": crs, "crc": crc, "cuc": cuc, "cus": cus,
+                "cic": cic, "cis": cis, "health": health, "ura": ura,
+                "wire_week": wire, "iode": aode, "iodc": aodc,
+                "aode": aode, "aodc": aodc, "aodo": 0, "tgd": tgd1,
+                "bgd_b1i": tgd1, "bgd_b2i": tgd2, "ttm": 0,
+                "fit_interval": 0})
+        if msg in (1045, 1046):  # Galileo F/NAV / I/NAV
+            prn = r.u(6); wire = r.u(12); iodnav = r.u(10); sisa = r.u(8)
+            idot = r.s(14) * 2**-43 * _SC; toc = r.u(14) * 60.0
+            af2 = r.s(6) * 2**-59; af1 = r.s(21) * 2**-46
+            af0 = r.s(31) * 2**-34
+            crs = r.s(16) * 2**-5; deln = r.s(16) * 2**-43 * _SC
+            m0 = r.s(32) * 2**-31 * _SC; cuc = r.s(16) * 2**-29
+            e = r.u(32) * 2**-33; cus = r.s(16) * 2**-29
+            sqrt_a = r.u(32) * 2**-19; toe = r.u(14) * 60.0
+            cic = r.s(16) * 2**-29; omg0 = r.s(32) * 2**-31 * _SC
+            cis = r.s(16) * 2**-29; i0 = r.s(32) * 2**-31 * _SC
+            crc = r.s(16) * 2**-5; omg = r.s(32) * 2**-31 * _SC
+            omgd = r.s(24) * 2**-43 * _SC
+            bgd_e5a = r.s(10) * 2**-32
+            if msg == 1045:
+                hs = r.u(2); dvs = r.u(1); r.u(7)
+                eph_type, data_source = "FNAV", 258
+                bgd_out, tgd = bgd_e5a, bgd_e5a
+            else:
+                bgd_e5b = r.s(10) * 2**-32
+                hs5b = r.u(2); r.u(1); hs1 = r.u(2); r.u(1)
+                hs = hs5b | hs1
+                eph_type, data_source = "INAV", 517
+                # 与既有口径一致: INAV bgd_e5a/tgd 取 E1/E5b, bgd_e5b=0
+                bgd_out, tgd = bgd_e5b, bgd_e5b
+            # GST 周 + 1024 = GPS 周; wire 12 bit
+            week, epoch = _full_week(wire + 1024, 12, GPS_EPOCH_TS,
+                                     toc, now, 18)
+            return _kepler_item(f"E{prn:02d}", "GAL", prn, week, toe, toc,
+                                epoch, iodnav, hs, eph_type, {
+                "sqrt_a": sqrt_a, "e": e, "i0": i0, "omega0": omg0,
+                "omega": omg, "m0": m0, "delta_n": deln, "omega_dot": omgd,
+                "idot": idot, "af0": af0, "af1": af1, "af2": af2,
+                "crs": crs, "crc": crc, "cuc": cuc, "cus": cus,
+                "cic": cic, "cis": cis, "health": hs, "ura": sisa,
+                "wire_week": wire, "iode": iodnav, "iodnav": iodnav,
+                "aodo": 0, "tgd": tgd, "bgd_e5a": bgd_out, "bgd_e5b": 0,
+                "data_source": data_source})
+    except (IndexError, ValueError):
+        return None
+    return None
+
+
 def ntrip_glo_items(now: float, duration: float = 45.0) -> list[dict]:
-    """连 BCEP02BKG0 抓流 duration 秒, 每星保留最新 1020。"""
+    """连全系统星历流抓流 duration 秒, 每星每类型保留最新历元。"""
     user = os.environ.get("NTRIP_USER", "").strip()
     password = os.environ.get("NTRIP_PASS", "").strip()
     if not (user and password):
         print("[ntrip] 未配置 NTRIP_USER/NTRIP_PASS, 跳过抓流",
               file=sys.stderr)
         return []
-    mount = os.environ.get("NTRIP_MOUNT", "BCEP02BKG0").strip()
+    mount = os.environ.get("NTRIP_MOUNT", "BCEP00BKG0").strip()
     auth = base64.b64encode(f"{user}:{password}".encode()).decode()
     request = (
         f"GET /{mount} HTTP/1.1\r\nHost: products.igs-ip.net\r\n"
@@ -757,13 +930,17 @@ def ntrip_glo_items(now: float, duration: float = 45.0) -> list[dict]:
                     break
                 payload = buffer[3:3 + length]
                 buffer = buffer[3 + length + 3:]
-                item = decode_rtcm1020(payload, now)
+                item = (decode_rtcm1020(payload, now)
+                        or decode_rtcm_kepler(payload, now))
                 if item is None:
                     continue
-                prev = latest.get(item["sv"])
+                if item["source"] == "NTRIP_BCEP02":
+                    item["source"] = "NTRIP_BCEP00"
+                key = (item["sv"], item.get("eph_type", ""))
+                prev = latest.get(key)
                 if prev is None or item["epoch_utc"] > prev["epoch_utc"]:
-                    latest[item["sv"]] = item
-    print(f"[ntrip] 抓流 {mount} 最新 GLO 记录 {len(latest)} 颗")
+                    latest[key] = item
+    print(f"[ntrip] 抓流 {mount} 最新记录 {len(latest)} 条")
     return list(latest.values())
 
 
