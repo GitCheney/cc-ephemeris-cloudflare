@@ -89,7 +89,7 @@ res = await get("/api-docs");
 const apiHtml = await res.text();
 ok(res.status === 200, "/api-docs 200");
 for (const ep of ["/valid/all.json", "/valid/{gps|bds|gal|glo|qzss|navic}.json", "/valid?download=1",
-  "/api/v1/b4", "/api/v1/b4_all", "/api/v1/b4_bds"])
+  "/api/v1/b4", "/api/v1/b4_all", "/api/v1/b4_bds", "/api/v1/b4_qzss", "/api/v1/b4_navic"])
   ok(apiHtml.includes(ep), `公开 API 页含接口 ${ep}`);
 for (const ep of ["/api/v1/health", "/api/v1/stats", "/api/v1/systems", "/api/v1/sync",
   "/api/v1/ephemeris", "/api/v1/export.json", "/api/v1/rinex/nav",
@@ -139,9 +139,9 @@ for (const kw of ["ws://127.0.0.1:", '"619"', "15000", "window.confirm",
 ok(existsSync(pub("/static/control.css")), "control.css 存在");
 ok(readFileSync(pub("/static/control.css"), "utf8").includes("@media (max-width:1180px)"),
   "control.css 窄屏单列断点");
-for (const kw of ["ctl-time-input", "ctl-vert-auto", "ctl-cur-705", "ctl-filecfg-state", "ctl-ephload-state", "ctl-ephload-system", "ctl-syncloc-state", "ctl-query-config", "打开配置","ctl-expel","定向驱离","ctl-736-auto","持续查询736","data-portable-preset", "全部四系统", "ctl-config-tool", "查询配置参数", "导入禁飞区", "功率范围档位", "坠机模式参数", "cfgtool-write-range"])
+for (const kw of ["ctl-time-input", "ctl-vert-auto", "ctl-cur-705", "ctl-filecfg-state", "ctl-ephload-state", "ctl-ephload-system", "ctl-syncloc-state", "ctl-query-config", "打开配置","ctl-expel","定向驱离","ctl-736-auto","持续查询736","data-portable-preset", "全部六系统", "ctl-config-tool", "查询配置参数", "导入禁飞区", "功率范围档位", "坠机模式参数", "cfgtool-write-range"])
   ok(ctlHtml.includes(kw), `设备控制页含 ${kw}`);
-for (const kw of ["/api/v1/b4_gps", "/api/v1/b4_bds", "/api/v1/b4_glo", "/api/v1/b4_gal", "iConfigSwitchParmRequest", "iLureParmRequest", "auto_local_sw", "sharp_speed", "power_atten", "queryConfigParams", "writeCfgSection", "importConfigParams", "iNoFlyParmRequest", "No Fly Spot List", "fHeadMoveAngle", "iCircleMoveDir", "send701", "sync736Loop", "q736ShouldRun", "p786At", "start739Loop", "stop739Loop", "query739Payload", "iFreqInfoReq"])
+for (const kw of ["/api/v1/b4_gps", "/api/v1/b4_bds", "/api/v1/b4_glo", "/api/v1/b4_gal", "/api/v1/b4_qzss", "/api/v1/b4_navic", "iConfigSwitchParmRequest", "iLureParmRequest", "auto_local_sw", "sharp_speed", "power_atten", "queryConfigParams", "writeCfgSection", "importConfigParams", "iNoFlyParmRequest", "No Fly Spot List", "fHeadMoveAngle", "iCircleMoveDir", "send701", "sync736Loop", "q736ShouldRun", "p786At", "start739Loop", "stop739Loop", "query739Payload", "iFreqInfoReq"])
   ok(ctlJs.includes(kw), `control.js 含 ${kw}`);
 ok(ctlJs.includes("freqEphCount") && ctlJs.includes("renderFreqList") && ctlJs.includes("is-eph-none") && ctlJs.includes("is-eph-low"), "设备类型星历数取 789 iSatNum 并按 0红/1-2黄/>=3绿着色");
 ok(readFileSync(pub("/static/control.css"), "utf8").includes(".ctl-freq-chip.is-eph-none"), "control.css 星历数颜色样式");
