@@ -12,7 +12,8 @@
 import {
   autoCleanTraffic, b4PageVisible, collectEtagChecks, controlPageVisible,
   collectSourceUpdates,
-  fetchMonitorHeadDetailed, handleAdmin, readStateValue, recordTraffic,
+  fetchMonitorHeadDetailed, handleAdmin, readStateValue, recordSyncRun,
+  recordTraffic,
   trafficRoute, writeStateValue,
 } from "./admin.js";
 
@@ -654,9 +655,16 @@ async function triggerQuarterHourSync(env, brdcHead = undefined) {
   }).catch(() => null);
   // dispatch 失败不记录状态, 窗口内下一分钟 (或补触发区/下一
   // 窗口) 重试, 不漏同步; 失败原因记日志便于排查 (token 失效等)。
+  const trigger = changed ? "ETag变化" : lost ? "上轮未落地重试"
+    : noBaseline ? "无基线" : "强制同步";
   if (!res || !res.ok) {
     console.error("[sync] workflow dispatch failed:",
       res ? `HTTP ${res.status}` : "network error");
+    await recordSyncRun(env, {
+      at: nowUnix, trigger, ok: false,
+      error: res ? `HTTP ${res.status}` : "网络错误",
+      snapshotAt: snapshotAt || null, latestEpochs: null,
+    });
     return;
   }
   memorySyncState = {
@@ -666,6 +674,21 @@ async function triggerQuarterHourSync(env, brdcHead = undefined) {
     window_start: windowStart,
   };
   await writeStateValue(env, SYNC_STATE_KEY, JSON.stringify(memorySyncState));
+  // 同步结果记录: 触发来源/成败/触发时快照各系统最新历元,
+  // 供后台区分源站停更、检测路失败与同步未跑 (失败不阻断同步)
+  const systemsDoc = await readDoc(env, "systems").catch(() => null);
+  const latestEpochs = {};
+  for (const item of systemsDoc?.items || []) {
+    if (item.sys && item.latest_epoch_utc
+      && item.latest_epoch_utc > (latestEpochs[item.sys] || 0)) {
+      latestEpochs[item.sys] = item.latest_epoch_utc;
+    }
+  }
+  await recordSyncRun(env, {
+    at: nowUnix, trigger, ok: true, error: null,
+    snapshotAt: snapshotAt || null,
+    latestEpochs: Object.keys(latestEpochs).length ? latestEpochs : null,
+  });
 }
 
 async function monthlyKeepalive(env) {

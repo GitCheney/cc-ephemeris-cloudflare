@@ -87,6 +87,18 @@ const SCHEMA = [
      PRIMARY KEY (source, checked_at)
    )`,
   "CREATE INDEX IF NOT EXISTS idx_etag_checks_time ON etag_checks (checked_at)",
+  // 同步结果记录: 每轮 dispatch 记一行 (触发来源/成败/触发时
+  // 快照各系统最新历元), 保留 7 天, 页面显示近 5 天
+  `CREATE TABLE IF NOT EXISTS sync_runs (
+     at INTEGER NOT NULL,
+     trigger TEXT NOT NULL,
+     ok INTEGER NOT NULL,
+     error TEXT,
+     snapshot_at INTEGER,
+     latest_epochs TEXT,
+     PRIMARY KEY (at, trigger)
+   )`,
+  "CREATE INDEX IF NOT EXISTS idx_sync_runs_time ON sync_runs (at)",
 ];
 
 /* ---------------- 基础工具 ---------------- */
@@ -698,7 +710,7 @@ function dataSources(nowUnix) {
  * state 指纹, 另每轮到期检测写一条 monitor_check 最近检测状态
  * (约 2600 行/天), 合计远低于 D1 免费 100,000 行写/天。 */
 const MONITOR_RETENTION_SECONDS = 7 * 86400;
-const MONITOR_WINDOW_SECONDS = 48 * 3600;
+const MONITOR_WINDOW_SECONDS = 5 * 86400;
 const MONITOR_SOURCES = [
   { id: "brdc_last", name: "BKG brdc_last 主源", period: 900, checkMinutes: 1,
     url: () => "https://igs.bkg.bund.de/root_ftp/NTRIP/BRDC/brdc_last.rnx.Z" },
@@ -854,29 +866,57 @@ function monitorEventTime(event) {
 // 延迟 = 事件时刻 (源站 Last-Modified 优先, 无则检测时刻) 距
 // 最近刻钟 (brdc) / 整点 (其余) 的分钟数; 间隔 = 与上次事件
 // 时刻差 (首个事件用窗口前最近一条作上次, 无则不计)。
+// 事件分类: last_modified 比此前已见最新版更新 = 新版; 指纹变了
+// 但 last_modified 不比已见最新版新 = 旧版重现 (源站多节点文件
+// 版本不一致时旧文件交替出现), 不计入更新次数与间隔统计。
+// 无 last_modified 时按新版计 (无法判定回退)。
+function classifyMonitorEvents(events, prev) {
+  let maxModified = prev?.last_modified || null;
+  return events.map((event) => {
+    const kind = event.last_modified && maxModified
+      && event.last_modified <= maxModified ? "old" : "new";
+    if (event.last_modified
+      && (!maxModified || event.last_modified > maxModified)) {
+      maxModified = event.last_modified;
+    }
+    return { ...event, kind };
+  });
+}
+
+// 指标拆分: 源站更新间隔 = 相邻新版 Last-Modified 之差;
+// 检测延迟 = 检出时刻 - 源站 Last-Modified; 刻钟延迟保留原口径
+// (源站更新时刻距最近刻钟/整点) 供散点与超 7 分钟判定。
 function monitorStats(events, prev, period) {
-  const delays = events.map(
+  const classified = classifyMonitorEvents(events, prev);
+  const fresh = classified.filter((e) => e.kind === "new");
+  const delays = classified.map(
     (e) => (monitorEventTime(e) % period) / 60,
   );
   const intervals = [];
   let last = prev ? monitorEventTime(prev) : null;
-  for (const event of events) {
+  for (const event of fresh) {
     const at = monitorEventTime(event);
-    // 源站时钟回拨/文件重生成时事件时刻可能倒退, 负间隔不计入汇总
     if (last != null && at >= last) intervals.push((at - last) / 60);
     last = at;
   }
+  const detectDelays = fresh
+    .filter((e) => e.last_modified)
+    .map((e) => Math.max(0, (e.detected_at - e.last_modified) / 60));
   const avg = (list) => (list.length
     ? list.reduce((a, b) => a + b, 0) / list.length : null);
   const max = (list) => (list.length ? Math.max(...list) : null);
   return {
-    count: events.length,
+    classified,
+    count: fresh.length,
+    oldCount: classified.length - fresh.length,
     delays,
     intervals,
     avgDelay: avg(delays),
     maxDelay: max(delays),
     avgInterval: avg(intervals),
     maxInterval: max(intervals),
+    avgDetect: avg(detectDelays),
+    maxDetect: max(detectDelays),
     over7: delays.filter((d) => d > 7).length,
   };
 }
@@ -891,6 +931,27 @@ function fmtDuration(seconds) {
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return `${hours} 小时 ${minutes % 60} 分钟`;
   return `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
+}
+
+// 同步结果记录: index.js 每轮 dispatch 后调用 (成功/失败都记),
+// latestEpochs 为触发时快照各系统最新历元 (JSON 对象), 用于
+// 区分源站停更、检测路失败与同步未跑。保留 7 天。
+export async function recordSyncRun(env, run) {
+  if (!env.DB) return;
+  try {
+    await ensureDb(env);
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT OR REPLACE INTO sync_runs VALUES(?, ?, ?, ?, ?, ?)",
+      ).bind(run.at, run.trigger, run.ok ? 1 : 0, run.error ?? null,
+        run.snapshotAt ?? null,
+        run.latestEpochs ? JSON.stringify(run.latestEpochs) : null),
+      env.DB.prepare("DELETE FROM sync_runs WHERE at < ?")
+        .bind(run.at - 7 * 86400),
+    ]);
+  } catch (err) {
+    console.error("[sync] recordSyncRun failed:", err);
+  }
 }
 
 async function monitorPage(env, nowUnix) {
@@ -927,7 +988,7 @@ async function monitorPage(env, nowUnix) {
     const list = events.filter((e) => e.source === source.id);
     const stats = monitorStats(list, prevBySource[source.id], source.period);
     const periodMinutes = source.period / 60;
-    // 散点: x=近 48 小时时刻, y=延迟分钟 (0..周期), 红虚线为 7 分钟
+    // 散点: x=近 5 天时刻, y=延迟分钟 (0..周期), 红虚线为 7 分钟
     const plotW = 660;
     const plotH = 120;
     const x = (at) => 78 + (at - since) / MONITOR_WINDOW_SECONDS * plotW;
@@ -960,26 +1021,28 @@ async function monitorPage(env, nowUnix) {
         + (check.size != null ? ` · 大小 ${fmtSize(check.size)}` : "")
         + (fp ? ` · 最近指纹 <span title="${escapeHtml(fp)}">${escapeHtml(fp.slice(0, 24))}</span>` : "");
     }
-    const rows = [...list].reverse().slice(0, 40).map((event, i) => {
-      const index = list.length - 1 - i;
-      const interval = index === 0 && !prevBySource[source.id]
-        ? null : stats.intervals[index - (prevBySource[source.id] ? 0 : 1)];
+    const rows = [...stats.classified].reverse().map((event) => {
+      const index = stats.classified.indexOf(event);
+      const interval = null;
       const etag = event.etag
         ? `<span title="${escapeHtml(event.etag)}">${escapeHtml(event.etag.slice(0, 18))}</span>`
         : "—";
+      const detect = event.last_modified
+        ? Math.max(0, (event.detected_at - event.last_modified) / 60) : null;
       return `<tr><td>${beijingStamp(event.detected_at)}</td>`
         + `<td>${event.last_modified ? beijingStamp(event.last_modified) : "—"}</td>`
+        + `<td>${event.kind === "old" ? "旧版重现" : "新版"}</td>`
         + `<td>${stats.delays[index].toFixed(1)}</td>`
-        + `<td>${interval == null ? "—" : interval.toFixed(1)}</td>`
+        + `<td>${detect == null ? "—" : detect.toFixed(1)}</td>`
         + `<td>${event.size == null ? "—" : fmtSize(event.size)}</td>`
         + `<td>${etag}</td></tr>`;
     }).join("\n          ");
     return `    <section class="glass monitor">
       <h2>${escapeHtml(source.name)}</h2>
-      <p>每 ${source.checkMinutes} 分钟检测 · 近 48 小时更新 ${stats.count} 次 · 平均延迟 ${fmtMinutes(stats.avgDelay)} · 最大延迟 ${fmtMinutes(stats.maxDelay)} · 平均间隔 ${fmtMinutes(stats.avgInterval)} · 最大间隔 ${fmtMinutes(stats.maxInterval)} · 超 7 分钟 ${stats.over7} 次</p>
+      <p>每 ${source.checkMinutes} 分钟检测 · 近 5 天新版 ${stats.count} 次 · 旧版重现 ${stats.oldCount} 次 · 源站更新间隔 平均 ${fmtMinutes(stats.avgInterval)} / 最大 ${fmtMinutes(stats.maxInterval)} · 检测延迟 平均 ${fmtMinutes(stats.avgDetect)} / 最大 ${fmtMinutes(stats.maxDetect)} · 刻钟延迟超 7 分钟 ${stats.over7} 次</p>
       <p>${checkLine}</p>
       <div class="scroll" tabindex="0" role="region" aria-label="${escapeHtml(source.name)} 延迟散点">
-        <svg class="chart monitor-chart" viewBox="0 0 760 168" role="img" aria-label="${escapeHtml(source.name)} 近 48 小时更新延迟散点">
+        <svg class="chart monitor-chart" viewBox="0 0 760 168" role="img" aria-label="${escapeHtml(source.name)} 近 5 天更新延迟散点">
             <path d="M78 16H738"/><path d="M78 ${16 + plotH}H738"/>
             <path class="threshold" d="M78 ${y(7).toFixed(1)}H738"/>
             <text x="69" y="20">${periodMinutes}</text>
@@ -990,13 +1053,42 @@ async function monitorPage(env, nowUnix) {
         </svg>
       </div>
       <div class="scroll events" tabindex="0" role="region" aria-label="${escapeHtml(source.name)} 更新事件">
-        <table><thead><tr><th>检测时刻</th><th>源站更新时刻</th><th>延迟(分钟)</th><th>间隔(分钟)</th><th>大小</th><th>ETag</th></tr></thead>
-          <tbody>${rows || '<tr><td colspan="6">暂无更新事件（数据积累中）</td></tr>'}</tbody>
+        <table><thead><tr><th>检测时刻</th><th>源站更新时刻</th><th>类型</th><th>刻钟延迟(分钟)</th><th>检测延迟(分钟)</th><th>大小</th><th>ETag</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="7">暂无更新事件（数据积累中）</td></tr>'}</tbody>
         </table>
       </div>
-      ${list.length > 40 ? `<p>事件表仅显示最近 40 条，共 ${list.length} 条；汇总与散点含全部。</p>` : ""}
+
     </section>`;
   }).join("\n");
+
+  const syncRuns = (await env.DB.prepare(
+    "SELECT at, trigger, ok, error, snapshot_at, latest_epochs "
+    + "FROM sync_runs WHERE at >= ? ORDER BY at DESC",
+  ).bind(since).all()).results;
+  const syncRows = syncRuns.map((r) => {
+    let epochs = "—";
+    try {
+      const parsed = r.latest_epochs ? JSON.parse(r.latest_epochs) : null;
+      if (parsed) {
+        epochs = Object.entries(parsed)
+          .map(([sys, at]) => `${sys} ${at ? beijingParts(at).hm : "—"}`)
+          .join(" · ");
+      }
+    } catch { /* 损坏记录按无历元处理 */ }
+    return `<tr><td>${beijingStamp(r.at)}</td><td>${escapeHtml(r.trigger)}</td>`
+      + `<td>${r.ok ? "已触发" : `失败：${escapeHtml(r.error || "未知")}`}</td>`
+      + `<td>${r.snapshot_at ? beijingStamp(r.snapshot_at) : "—"}</td>`
+      + `<td>${escapeHtml(epochs)}</td></tr>`;
+  }).join("\n          ");
+  const syncSection = `    <section class="glass monitor">
+      <h2>同步触发记录</h2>
+      <p>近 5 天共 ${syncRuns.length} 轮 · 已触发 ${syncRuns.filter((r) => r.ok).length} · 失败 ${syncRuns.filter((r) => !r.ok).length}。历元为触发时快照各系统最新历元（北京时间时分）。</p>
+      <div class="scroll events" tabindex="0" role="region" aria-label="同步触发记录">
+        <table><thead><tr><th>触发时刻</th><th>触发来源</th><th>结果</th><th>触发时快照生成时刻</th><th>各系统最新历元</th></tr></thead>
+          <tbody>${syncRows || '<tr><td colspan="5">暂无记录（部署后下一轮同步自动记录）</td></tr>'}</tbody>
+        </table>
+      </div>
+    </section>`;
 
   const body = `  <main class="dashboard">
     <div class="heading">
@@ -1006,7 +1098,8 @@ async function monitorPage(env, nowUnix) {
       <div class="tools"><a href="/admin/sources">数据源</a><a class="refresh" href="/admin/monitor">刷新</a></div>
     </div>
 ${sections}
-    <footer>近 48 小时数据，事件保留 7 天。只记录指纹变化事件，首轮观察为基线不计。延迟为源站更新时刻（Last-Modified，无则检测时刻）距最近刻钟（brdc_last）或整点（其余源）的分钟数；超 7 分钟指延迟超过 7 分钟的次数，对 brdc_last 即更新落在同步强制窗口之外的次数。brdc_last 每分钟检测，其余源每 5 分钟检测，检测时刻有相应粒度；每源「最近检测」行显示上次 HEAD 时刻、HTTP 状态与最近指纹，无更新事件但最近检测正常即源站未变化，检测失败或停滞会在此标明。小时 _IN 监测最近完整小时文件，其出现时刻即生成延迟；日文件按 UTC 日期换名，新一天文件未生成时检测状态为 HTTP 404，出现时计一次更新。</footer>
+${syncSection}
+    <footer>近 5 天数据，事件保留 7 天。只记录指纹变化事件，首轮观察为基线不计。新版指 Last-Modified 比此前已见最新版更新；旧版重现指纹变了但 Last-Modified 不比已见最新版新（源站多节点文件版本不一致），不计入新版次数与间隔。源站更新间隔为相邻新版 Last-Modified 之差；检测延迟为检出时刻减源站 Last-Modified；刻钟延迟为源站更新时刻距最近刻钟（brdc_last）或整点（其余源）的分钟数，超 7 分钟即更新落在同步强制窗口之外的次数。brdc_last 每分钟检测，其余源每 5 分钟检测，检测时刻有相应粒度；每源「最近检测」行显示上次 HEAD 时刻、HTTP 状态与最近指纹，无更新事件但最近检测正常即源站未变化，检测失败或停滞会在此标明。小时 _IN 监测最近完整小时文件，其出现时刻即生成延迟；日文件按 UTC 日期换名，新一天文件未生成时检测状态为 HTTP 404，出现时计一次更新。</footer>
   </main>`;
   return htmlResponse(adminShell("更新监测", false, body));
 }
@@ -1022,7 +1115,7 @@ ${sections}
  * 写量: 5 源 x 288 次/天 = 1,440 行/天, 另指纹变化时更新
  * 一条 state, 合计远低于 D1 免费 100,000 行写/天。 */
 const ETAG_LOG_RETENTION_SECONDS = 7 * 86400;
-const ETAG_LOG_WINDOW_SECONDS = 48 * 3600;
+const ETAG_LOG_WINDOW_SECONDS = 5 * 86400;
 
 // 采集一轮: scheduledUnix 为 Cron 计划时刻, 按计划分钟判定
 // 是否到期 (每 5 分钟), Cron 延迟跨分钟不跳过本轮; checked_at
@@ -1097,7 +1190,7 @@ async function etagLogPage(env, nowUnix) {
     + "last_modified, size, fingerprint, changed FROM etag_checks "
     + "WHERE checked_at >= ? ORDER BY checked_at ASC",
   ).bind(since).all()).results;
-  // 每源最近一次检查 (可早于 48 小时窗口, 停滞时仍能看到)
+  // 每源最近一次检查 (可早于 5 天窗口, 停滞时仍能看到)
   const latestRows = (await env.DB.prepare(
     "SELECT source, checked_at, http_status, ok, error, etag, "
     + "last_modified, size, changed FROM etag_checks "
@@ -1113,8 +1206,32 @@ async function etagLogPage(env, nowUnix) {
 
   const sections = MONITOR_SOURCES.map((source) => {
     const list = checks.filter((c) => c.source === source.id);
-    const changeCount = list.filter((c) => c.changed === 1).length;
-    const failCount = list.filter((c) => !c.ok).length;
+    // 四分类: 新版/未变/旧版重现/检测失败 (失败再按原因细分)
+    let maxModified = null;
+    const kinds = list.map((c) => {
+      if (!c.ok) return "fail";
+      let kind = "same";
+      if (c.changed === 1) {
+        kind = c.last_modified && maxModified
+          && c.last_modified <= maxModified ? "old" : "new";
+      }
+      if (c.last_modified
+        && (!maxModified || c.last_modified > maxModified)) {
+        maxModified = c.last_modified;
+      }
+      return kind;
+    });
+    const countKind = (k) => kinds.filter((x) => x === k).length;
+    const failReasons = {};
+    list.forEach((c, i) => {
+      if (kinds[i] === "fail") {
+        const reason = c.http_status ? `HTTP ${c.http_status}`
+          : (c.error || "网络错误");
+        failReasons[reason] = (failReasons[reason] || 0) + 1;
+      }
+    });
+    const failDetail = Object.entries(failReasons)
+      .map(([r, n]) => `${escapeHtml(r)} ${n}`).join(" · ");
     const latest = latestBySource[source.id];
     let latestLine;
     if (!latest) {
@@ -1130,13 +1247,14 @@ async function etagLogPage(env, nowUnix) {
           ? ` · 源站更新 ${beijingStamp(latest.last_modified)}` : "")
         + (latest.etag ? ` · ETag ${escapeHtml(latest.etag)}` : "");
     }
-    const rows = [...list].reverse().slice(0, 100).map((check) => {
+    const rows = [...list].reverse().map((check) => {
+      const kind = kinds[list.indexOf(check)];
       const status = check.ok
         ? `HTTP ${check.http_status ?? 200}`
         : escapeHtml(check.error || "失败");
-      const mark = check.changed === 1
-        ? '<span class="changed">变化</span>'
-        : check.changed === 0 ? "未变" : "—";
+      const mark = kind === "new" ? '<span class="changed">新版</span>'
+        : kind === "old" ? "旧版重现"
+        : kind === "same" ? "未变" : "检测失败";
       const etag = check.etag
         ? `<span title="${escapeHtml(check.etag)}">${escapeHtml(check.etag.slice(0, 18))}</span>`
         : "—";
@@ -1148,14 +1266,14 @@ async function etagLogPage(env, nowUnix) {
     }).join("\n          ");
     return `    <section class="glass monitor etag-log">
       <h2>${escapeHtml(source.name)}</h2>
-      <p>近 48 小时检查 ${list.length} 次 · 变化 ${changeCount} 次 · 失败 ${failCount} 次</p>
+      <p>近 5 天检查 ${list.length} 次 · 新版 ${countKind("new")} · 未变 ${countKind("same")} · 旧版重现 ${countKind("old")} · 检测失败 ${countKind("fail")}${failDetail ? `（${failDetail}）` : ""}</p>
       <p>${latestLine}</p>
       <div class="scroll events" tabindex="0" role="region" aria-label="${escapeHtml(source.name)} 5 分钟检查记录">
-        <table><thead><tr><th>检查时刻</th><th>状态</th><th>ETag</th><th>源站更新时刻</th><th>大小</th><th>变化</th></tr></thead>
+        <table><thead><tr><th>检查时刻</th><th>状态</th><th>ETag</th><th>源站更新时刻</th><th>大小</th><th>分类</th></tr></thead>
           <tbody>${rows || '<tr><td colspan="6">暂无检查记录（数据积累中）</td></tr>'}</tbody>
         </table>
       </div>
-      ${list.length > 100 ? `<p>记录表仅显示最近 100 条，共 ${list.length} 条；汇总含全部。</p>` : ""}
+
     </section>`;
   }).join("\n");
 
@@ -1167,7 +1285,7 @@ async function etagLogPage(env, nowUnix) {
       <div class="tools"><a href="/admin/monitor">更新监测</a><a class="refresh" href="/admin/etag-log">刷新</a></div>
     </div>
 ${sections}
-    <footer>独立采集：每 5 分钟对全部数据源各发一次 HEAD，只记录不触发同步，与更新监测的采集和数据表完全独立。本页记录每次检查（含失败），更新监测页只记录指纹变化事件；变化标记与本路上一成功指纹比较，首轮基线与检测失败不标记。近 48 小时数据，记录保留 7 天。小时 _IN 检查最近完整小时文件，日文件按 UTC 日期，口径与更新监测一致。</footer>
+    <footer>独立采集：每 5 分钟对全部数据源各发一次 HEAD，只记录不触发同步，与更新监测的采集和数据表完全独立。本页记录每次检查（含失败），更新监测页只记录指纹变化事件。分类口径：新版指 Last-Modified 比此前已见最新版更新，旧版重现指纹变了但 Last-Modified 不比已见最新版新，检测失败按 HTTP 状态/超时细分。近 5 天数据，记录保留 7 天。小时 _IN 检查最近完整小时文件，日文件按 UTC 日期，口径与更新监测一致。</footer>
   </main>`;
   return htmlResponse(adminShell("5 分钟记录", false, body));
 }
