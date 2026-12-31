@@ -1,4 +1,7 @@
 import assert from "node:assert";
+// 同步检查循环的 20 秒间隔在测试中立即执行
+const realSetTimeout = setTimeout;
+globalThis.setTimeout = (fn) => realSetTimeout(fn, 0);
 import { DatabaseSync } from "node:sqlite";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

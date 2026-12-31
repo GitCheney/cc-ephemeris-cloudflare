@@ -1,6 +1,6 @@
-// 15 分钟刻钟 + ETag 确认同步测试: 刻钟后 1 分钟起 HEAD 查
-// BKG brdc_last 指纹, 变化即 dispatch, 未变化每分钟重试,
-// 刻钟后 7 分钟强制同步, 同窗口只触发一次, 窗口外不触发。
+// ETag 变化立即同步测试 (2026-12-31 优化): 不绑刻钟窗口,
+// 指纹变化立即 dispatch; 未落地 2 分钟后补触发 (最多 3 次);
+// 距上次快照/触发超 20 分钟保底强制。
 import assert from "node:assert";
 
 // 北京时间 -> Unix 秒
@@ -88,9 +88,11 @@ async function freshWorker() {
   return (await import(url)).default;
 }
 
+const realSetTimeout = setTimeout;
 async function runScheduled(worker, env, nowUnix) {
   dispatchCount = 0;
   Date.now = () => nowUnix * 1000;
+  globalThis.setTimeout = (fn) => realSetTimeout(fn, 0);
   const waits = [];
   try {
     await worker.scheduled(
@@ -101,6 +103,7 @@ async function runScheduled(worker, env, nowUnix) {
     await Promise.all(waits);
   } finally {
     Date.now = realNow;
+    globalThis.setTimeout = realSetTimeout;
   }
   return dispatchCount;
 }
@@ -108,66 +111,38 @@ async function runScheduled(worker, env, nowUnix) {
 let passed = 0;
 function ok(name) { passed += 1; console.log(`ok - ${name}`); }
 
-// 1. 刻钟当分钟不触发; 刻钟后 8..14 分钟为补触发区: 本窗口
-// 已 dispatch 记录时不重复, 强制点被错过 (无本窗口记录且快照
-// 未落地) 时补触发, 本窗口已有新快照且指纹未变时不补。
+// 1. 指纹变化任意时刻立即触发; 未落地 2 分钟补触发, 上限 3 次
 {
   const worker = await freshWorker();
   headEtag = '"etag-new"'; headOk = true; dispatchOk = true;
   const env = makeEnv(bj("2026-12-30 10:02:00"),
     stateJson('"etag-old"', "2026-12-30 10:01:00", "2026-12-30 10:00:00"));
-  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:15:00")), 0);
-  // +8 补触发 (窗口内 Cron 漏触发/强制点 dispatch 失败的兜底)
   assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:23:00")), 1);
-  // 补触发已记录本窗口, +14 不重复
+  assert.equal(JSON.parse(env.DB.state.get("bkg_brdc_etag")).etag, '"etag-new"');
+  // 1 分钟后快照未落地: 未到补触发时间
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:24:00")), 0);
+  // 2 分钟后未落地: 补触发第 2 次
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:25:00")), 1);
+  // 再 2 分钟: 补触发第 3 次
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:27:00")), 1);
+  // 达到上限后不再补 (保底强制 20 分钟后才再触发)
   assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:29:00")), 0);
-  ok("刻钟当分钟不触发, +8 补触发, 同窗口不重复");
+  ok("指纹变化立即触发, 未落地补触发上限 3 次");
 }
+
+// 2. 指纹未变且快照新鲜不触发; 超 20 分钟保底强制
 {
-  // 本窗口已有新快照 (备份 schedule 已同步) 且指纹未变:
-  // +7 强制点与补触发区都不重复同步
   const worker = await freshWorker();
   headEtag = '"etag-same"'; headOk = true; dispatchOk = true;
   const env = makeEnv(bj("2026-12-30 10:18:00"),
-    stateJson('"etag-same"', "2026-12-30 10:01:00", "2026-12-30 10:00:00"));
+    stateJson('"etag-same"', "2026-12-30 10:17:00", "2026-12-30 10:15:00"));
   assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:22:00")), 0);
-  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:24:00")), 0);
-  // 快照后源站又更新 (指纹变化): 仍触发
-  headEtag = '"etag-newer"';
-  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:25:00")), 1);
-  ok("本窗口已有新快照不重复强制, 指纹再变仍触发");
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:37:00")), 0);
+  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:38:00")), 1);
+  ok("未变不触发, 超 20 分钟保底强制");
 }
 
-// 2. ETag 变化: 刻钟后 1 分钟立即触发, 同窗口后续分钟不重复
-{
-  const worker = await freshWorker();
-  headEtag = '"etag-new"';
-  const env = makeEnv(bj("2026-12-30 10:02:00"),
-    stateJson('"etag-old"', "2026-12-30 10:01:00", "2026-12-30 10:00:00"));
-  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:16:00")), 1);
-  const saved = JSON.parse(env.DB.state.get("bkg_brdc_etag"));
-  assert.equal(saved.etag, '"etag-new"');
-  assert.equal(saved.window_start, bj("2026-12-30 10:15:00"));
-  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:17:00")), 0);
-  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:22:00")), 0);
-  ok("ETag 变化 +1 分钟触发, 同窗口不重复");
-}
-
-// 3. ETag 未变化: +1..+6 分钟不触发 (每分钟重试), +7 分钟强制
-{
-  const worker = await freshWorker();
-  headEtag = '"etag-same"';
-  const env = makeEnv(bj("2026-12-30 10:02:00"),
-    stateJson('"etag-same"', "2026-12-30 10:01:00", "2026-12-30 10:00:00"));
-  for (const m of [16, 17, 18, 19, 20, 21]) {
-    assert.equal(
-      await runScheduled(worker, env, bj(`2026-12-30 10:${m}:00`)), 0, `10:${m}`);
-  }
-  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:22:00")), 1);
-  ok("ETag 未变化重试等待, +7 分钟强制同步");
-}
-
-// 4. HEAD 失败: 窗口内重试不触发, +7 分钟强制, 且保留旧指纹记录
+// 3. HEAD 失败: 不触发变化同步, 保底强制时保留旧指纹
 {
   const worker = await freshWorker();
   headOk = false;
@@ -177,44 +152,33 @@ function ok(name) { passed += 1; console.log(`ok - ${name}`); }
   assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:22:00")), 1);
   assert.equal(JSON.parse(env.DB.state.get("bkg_brdc_etag")).etag, '"etag-old"');
   headOk = true;
-  ok("HEAD 失败重试, +7 强制且保留旧指纹");
+  ok("HEAD 失败不误触发, 保底强制保留旧指纹");
 }
 
-// 5. dispatch 失败不记录状态, 窗口内下一分钟重试成功
+// 4. dispatch 失败不记录状态, 下一分钟重试成功
 {
   const worker = await freshWorker();
   headEtag = '"etag-new"'; dispatchOk = false;
   const env = makeEnv(bj("2026-12-30 10:02:00"),
     stateJson('"etag-old"', "2026-12-30 10:01:00", "2026-12-30 10:00:00"));
   assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:16:00")), 1);
-  assert.equal(
-    JSON.parse(env.DB.state.get("bkg_brdc_etag")).window_start,
-    bj("2026-12-30 10:00:00"), "失败不应写入本窗口记录");
+  assert.equal(JSON.parse(env.DB.state.get("bkg_brdc_etag")).etag,
+    '"etag-old"', "失败不应写入新指纹");
   dispatchOk = true;
   assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:17:00")), 1);
   ok("dispatch 失败不记录, 下一分钟重试");
 }
 
-// 6. 上一窗口 dispatch 后快照未落地 (同步失败): 下一窗口 +1 立即重试
-{
-  const worker = await freshWorker();
-  headEtag = '"etag-same"'; // 指纹未变也重试
-  const env = makeEnv(bj("2026-12-30 09:47:00"),
-    stateJson('"etag-same"', "2026-12-30 10:01:00", "2026-12-30 10:00:00"));
-  assert.equal(await runScheduled(worker, env, bj("2026-12-30 10:16:00")), 1);
-  ok("上一轮同步失败, 下一窗口立即重试");
-}
-
-// 7. 无状态记录: 有指纹即触发; 无记录且本窗口已有新快照则不重复
+// 5. 无状态记录: 快照陈旧超 20 分钟触发, 新鲜不触发
 {
   const worker = await freshWorker();
   headEtag = '"etag-new"';
   assert.equal(await runScheduled(worker,
-    makeEnv(bj("2026-12-30 10:02:00")), bj("2026-12-30 10:16:00")), 1);
+    makeEnv(bj("2026-12-30 09:50:00")), bj("2026-12-30 10:16:00")), 1);
   const worker2 = await freshWorker();
   assert.equal(await runScheduled(worker2,
     makeEnv(bj("2026-12-30 10:16:30")), bj("2026-12-30 10:17:00")), 0);
-  ok("无记录触发 / 本窗口已有新快照不重复");
+  ok("无记录且快照陈旧触发 / 新鲜不重复");
 }
 
 // 8. 无 ETag 时用 Last-Modified+Content-Length 指纹
