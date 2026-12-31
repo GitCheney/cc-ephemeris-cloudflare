@@ -227,6 +227,74 @@ def build_snapshot(store, valid_mod, conn, sync_result: dict) -> dict[str, dict]
     return docs
 
 
+def merge_with_previous(docs: dict[str, dict], previous: dict | None,
+                        now: int) -> dict:
+    """快照合并只进不退: 与上一份 valid:all 按 (sv, eph_type)
+    合并, 每星保留历元最新一条; 仍须在有效窗口内, 过期不复活。
+    源站多节点文件版本不一致时旧版文件只补不冲, 防历元回退。"""
+    if not previous:
+        return {"merged": 0, "kept_previous": 0}
+    valid_all = docs["valid:all"]
+    thresholds = valid_all["filter"]["stale_seconds_by_system"]
+
+    def merge_items(current: list, old: list) -> tuple[list, int]:
+        by_key: dict[tuple, dict] = {}
+        for item in old:
+            by_key[(item["sv"], item.get("eph_type") or "")] = item
+        kept = 0
+        for item in current:
+            key = (item["sv"], item.get("eph_type") or "")
+            prev = by_key.get(key)
+            if prev is None or item["epoch_utc"] >= prev["epoch_utc"]:
+                by_key[key] = item
+            else:
+                kept += 1
+        merged = []
+        for item in by_key.values():
+            age = now - item["epoch_utc"]
+            if age > thresholds.get(item["sys"], 14400):
+                continue
+            item = dict(item)
+            item["age_seconds"] = age
+            item["stale"] = False
+            merged.append(item)
+        merged.sort(key=lambda i: (i["sys"], i["sv"]))
+        return merged, kept
+
+    items, kept_main = merge_items(valid_all["items"],
+                                   previous.get("items") or [])
+    secondary, kept_secondary = merge_items(
+        valid_all.get("secondary_items") or [],
+        previous.get("secondary_items") or [])
+    valid_all["items"] = items
+    valid_all["count"] = len(items)
+    valid_all["secondary_items"] = secondary
+    valid_all["secondary_count"] = len(secondary)
+    by_system: dict[str, int] = {}
+    for item in items:
+        by_system[item["sys"]] = by_system.get(item["sys"], 0) + 1
+    docs["health"]["valid_count"] = len(items)
+    docs["health"]["valid_by_system"] = by_system
+    docs["meta"]["valid_count"] = len(items)
+    docs["meta"]["valid_by_system"] = by_system
+    docs["meta"]["secondary_count"] = len(secondary)
+    return {"merged": len(items), "kept_previous": kept_main + kept_secondary}
+
+
+def fetch_previous_valid(opener=urllib.request.urlopen) -> dict | None:
+    """取当前线上 valid:all 作合并基线; 失败返回 None 不阻断同步。"""
+    try:
+        req = urllib.request.Request(
+            "https://eph.bot-chat.eu.org/valid/all.json",
+            headers={"User-Agent": "cc-ephemeris-actions-merge"})
+        with opener(req, timeout=15) as resp:
+            return json.load(resp)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[merge] 取上一份快照失败, 本轮不合并: {exc}",
+              file=sys.stderr)
+        return None
+
+
 def upload_kv(docs: dict[str, dict]) -> None:
     account = os.environ.get("CF_ACCOUNT_ID", "").strip()
     namespace = os.environ.get("CF_KV_NAMESPACE_ID", "").strip()
@@ -402,6 +470,11 @@ def main() -> int:
           f"by_system={docs['meta']['valid_by_system']}")
 
     if args.upload_kv:
+        # 合并只进不退: 旧版源文件不冲掉已有新星历
+        merge_detail = merge_with_previous(
+            docs, fetch_previous_valid(), int(time.time()))
+        print(f"[merge] 合并后 valid={merge_detail['merged']} "
+              f"保留上一份较新记录 {merge_detail['kept_previous']} 条")
         upload_kv(docs)
         # 历元历史写入失败不阻断快照: 只警告, 退出码仍按快照结果
         try:
