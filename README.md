@@ -46,7 +46,7 @@ Galileo 星历同时收录 INAV 与 FNAV 两种类型。有效星历统计以 IN
 | `/api/v1/ephemeris/{sv}` | 单颗卫星星历详情 |
 | `/api/v1/export.json` | 星历数据导出 |
 | `/api/v1/rinex/nav` | RINEX 3.04 NAV 文件下载 |
-| `/api/v1/b4`、`/api/v1/b4_all`、`/api/v1/b4_gps`、`/api/v1/b4_bds`、`/api/v1/b4_glo`、`/api/v1/b4_gal` | B4-JSON 星历加注帧 |
+| `/api/v1/b4`、`/api/v1/b4_all`、`/api/v1/b4_gps`、`/api/v1/b4_bds`、`/api/v1/b4_glo`、`/api/v1/b4_gal`、`/api/v1/b4_qzss`、`/api/v1/b4_navic` | B4-JSON 星历加注帧 |
 | `/api/v1/sync/status` | 最近一次同步状态 |
 
 接口响应为 JSON，允许跨域访问（`Access-Control-Allow-Origin: *`）。
