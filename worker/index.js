@@ -397,22 +397,23 @@ function b4Kepler(rec, itype, cmd) {
 }
 
 // 710 NAVIC 星历加注 (iType=16)。源数据为 RINEX 解析的 params:
-// 轨道/钟差字段与 606 同源真实映射; 以下字段源数据无对应项, 按协议填 0:
-// flag (警示标志)。TOWC 取电文传输时刻 ttm, 缺失填 0;
+// 轨道/钟差字段与 606 同源真实映射。
+// TOWC 是 12 秒计数 (IRNSS ICD: 17 bit, 取值 1..50400, TOWC*12 为下一
+// 子帧起始周内秒), 不是周内秒本身。RINEX ttm 为电文传输时刻 (周内秒),
+// 故 TOWC = ttm/12; 部分数据源 (WRD 日文件) ttm 缺失, 以 toe 推算:
+// 实测有 ttm 的星 ttm = toe+12, 即 TOWC = toe/12+1。接收机 show irnsseph
+// 的 TOWC 为最近收到子帧的计数, 随接收时刻变化, 与历元无固定差值。
 // L5_health/S_health 源数据只有一个 health, 两字段同填该值;
-// iodec 取星历期号 iode; N 为改正平均角速度, 由 sqrtA 与 delta_n 计算
-// n = sqrt(mu/a^3) + delta_n (mu=3.986005e14 m^3/s^2), sqrtA 缺失填 0;
-// URA 取 params.ura 原始值 (无数据填 0)。
+// iodec 取星历期号 iode。flag/N/URA 接收机实测恒为 0 (未填充的派生/
+// 保留字段, N 由设备按 sqrtA+delta_n 自行计算), 与接收机口径一致填 0。
 function b4Navic(rec) {
   const p = rec.params;
-  const a = p.sqrt_a ? p.sqrt_a * p.sqrt_a : null;
-  const meanMotion = a
-    ? Math.sqrt(3.986005e14 / (a * a * a)) + (p.delta_n || 0)
-    : 0;
+  const towRef = p.ttm ?? (rec.toe == null ? null : rec.toe + 12);
+  const towCount = towRef == null ? 0 : Math.round(towRef / 12);
   return b4Frame(710, {
     iType: 16,
     iPRN: rec.prn,
-    TOWC: b4Int(p.ttm) ?? 0,
+    TOWC: towCount,
     L5_health: b4Int(p.health) ?? 0,
     iodec: b4Int(p.iode) ?? 0,
     S_health: b4Int(p.health) ?? 0,
@@ -439,8 +440,8 @@ function b4Navic(rec) {
     af1: p.af1 ?? null,
     af2: p.af2 ?? null,
     flag: 0,
-    N: meanMotion,
-    URA: b4Int(p.ura) ?? 0,
+    N: 0,
+    URA: 0,
   });
 }
 
