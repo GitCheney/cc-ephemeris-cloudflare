@@ -2556,12 +2556,13 @@
   $("cfgtool-nofly-add").addEventListener("click", function () { writeNoFly("+"); });
   $("cfgtool-nofly-del").addEventListener("click", function () { writeNoFly("-"); });
 
-  /* ---------- 星历加注: 四系统同时 / 单系统, 一次性加注 ---------- */
+  /* ---------- 星历加注: 六系统同时 / 单系统, 一次性加注 ---------- */
   var EPH_SYSTEMS = {
     GPS: ["GPS", "/api/v1/b4_gps"], BDS: ["北斗", "/api/v1/b4_bds"],
     GLO: ["GLONASS", "/api/v1/b4_glo"], GAL: ["Galileo", "/api/v1/b4_gal"],
+    QZSS: ["QZSS", "/api/v1/b4_qzss"], NAVIC: ["NavIC", "/api/v1/b4_navic"],
   };
-  var EPH_ITYPE_SYS = { 0: "GPS", 1: "BDS", 2: "GLO", 3: "GAL" };
+  var EPH_ITYPE_SYS = { 0: "GPS", 1: "BDS", 2: "GLO", 3: "GAL", 17: "QZSS", 16: "NAVIC" };
   function parseEphFrames(text, fallbackSys) {
     return text.split(/\r?\n/).map(function (x) { return x.trim(); })
       .filter(function (x) { return /^FF\d{4}\d{3}/.test(x); })
@@ -2582,22 +2583,22 @@
     }).then(function (text) {
       var frames = parseEphFrames(text, sel === "ALL" ? null : sel);
       if (!frames.length) throw new Error("无加注帧");
-      /* 按系统分组排序: GPS -> 北斗 -> GLONASS -> Galileo, 逐系统完整下发 */
-      var order = { GPS: 0, BDS: 1, GLO: 2, GAL: 3 };
+      /* 按系统分组排序: GPS -> 北斗 -> GLONASS -> Galileo -> QZSS -> NavIC, 逐系统完整下发 */
+      var order = { GPS: 0, BDS: 1, GLO: 2, GAL: 3, QZSS: 4, NAVIC: 5 };
       /* 注意 order.GPS=0 为假值, 必须用 ?? 不能用 ||, 否则 GPS 被排到最后 */
       frames.sort(function (a, b) { return (order[a.sys] ?? 9) - (order[b.sys] ?? 9); });
       return frames;
     });
   }
   function loadEphOnce(token, sel) {
-    var label = sel === "ALL" ? "全部四系统" : EPH_SYSTEMS[sel][0];
+    var label = sel === "ALL" ? "全部六系统" : EPH_SYSTEMS[sel][0];
     return fetchEphFrames(sel).then(function (frames) {
       var counts = {}, cmds = {};
       frames.forEach(function (f) {
         counts[f.sys] = (counts[f.sys] || 0) + 1;
         (cmds[f.sys] = cmds[f.sys] || {})[f.cmd] = 1;
       });
-      ["GPS", "BDS", "GLO", "GAL"].forEach(function (sys) {
+      ["GPS", "BDS", "GLO", "GAL", "QZSS", "NAVIC"].forEach(function (sys) {
         if (!counts[sys]) return;
         log("sys", "星历加注：取到" + EPH_SYSTEMS[sys][0] + " " + counts[sys] +
           " 帧（命令 " + Object.keys(cmds[sys]).join("/") + "）");
@@ -2609,7 +2610,7 @@
           if (token !== state.ephToken || !$("ctl-ephload-check").checked) { resolve(false); return; }
           if (i >= frames.length) {
             $("ctl-ephload-state").textContent = label + " " + frames.length + " 帧";
-            ["GPS", "BDS", "GLO", "GAL"].forEach(function (sys) {
+            ["GPS", "BDS", "GLO", "GAL", "QZSS", "NAVIC"].forEach(function (sys) {
               if (!sentBySys[sys]) return;
               log("sys", "星历加注已下发" + EPH_SYSTEMS[sys][0] + " " + sentBySys[sys] +
                 " 帧（命令 " + Object.keys(cmds[sys] || {}).join("/") + "）");
