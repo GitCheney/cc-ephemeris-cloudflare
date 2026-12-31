@@ -89,4 +89,7 @@ jobs:
           # D1 数据库 ID 非密钥, 明文写在此处; 历元历史写入用
           # (CF_API_TOKEN 需含 D1 Edit 权限, 否则历史写入警告跳过)
           CF_D1_DATABASE_ID: ca86aad6-155f-4de0-8a47-972b53dea2c9
+          # CDDIS GPS/GLO 小时补充源 Earthdata Bearer 令牌
+          # (约 90 天过期需续期; 未配置时脚本自动跳过补充源)
+          EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
         run: python scripts/export_snapshot.py --out out --upload-kv
