@@ -29,12 +29,21 @@ async function fetchJSON(url) {
   return r.json();
 }
 
+/* health 在快照过期时返回 503 + degraded JSON (数据仍可用),
+ * 不能当加载失败, 否则总览整页空白 */
+async function fetchHealth(url) {
+  const r = await fetch(url, { cache: 'no-store' });
+  const body = await r.json().catch(() => null);
+  if (body && (r.ok || body.status === 'degraded')) return body;
+  throw new Error('HTTP ' + r.status);
+}
+
 /* ---------- 总览 ---------- */
 
 async function loadTiles() {
   try {
     const [h, s, v] = await Promise.all([
-      fetchJSON(API + '/health'),
+      fetchHealth(API + '/health'),
       fetchJSON(API + '/stats'),
       fetchJSON('/valid/all.json'),
     ]);
@@ -86,10 +95,14 @@ async function loadTiles() {
     // last_sync_status 是同步任务最后一次的结果; 只有 last_flush_at 的话,
     // 主源断流/500 之后状态还会挂在上一次成功的时刻, 看起来一切正常
     const failed = storage.last_sync_status === 'error';
-    st.dataset.state = failed ? 'bad' : (storage.last_flush_at ? 'ok' : 'unknown');
+    const degraded = h.status === 'degraded';
+    st.dataset.state = (failed || degraded) ? 'bad'
+      : (storage.last_flush_at ? 'ok' : 'unknown');
     st.querySelector('.status-text').textContent = failed
       ? '同步异常'
-      : (storage.last_flush_at ? 'IGS网络同步正常' : '尚未同步');
+      : degraded
+        ? '数据过期 · 源站未更新'
+        : (storage.last_flush_at ? 'IGS网络同步正常' : '尚未同步');
     st.title = failed
       ? `最近一次同步失败：${storage.last_sync_error || '未知原因'}`
         + '（库中已有记录保持不变，下一次同步会重试）'
