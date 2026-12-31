@@ -192,14 +192,14 @@ try {
     ok(html.includes(name), `记录页含源 ${name}`);
   ok(html.includes("开始记录 2026-12-30 10:00:00"), "页面注明开始记录时间");
   // brdc: 10:00/10:06/10:10/11:00 共 4 次, 变化 1 次, 失败 0 次
-  ok(html.includes("近 48 小时检查 4 次 · 变化 1 次 · 失败 0 次"),
+  ok(html.includes("近 5 天检查 4 次 · 新版 1 · 未变 3 · 旧版重现 0 · 检测失败 0"),
     "brdc 检查/变化/失败汇总");
   // wrd_r: 4 次, 失败 1 次 (恢复后指纹未变不算变化)
-  ok(html.includes("近 48 小时检查 4 次 · 变化 0 次 · 失败 1 次"),
+  ok(html.includes("近 5 天检查 4 次 · 新版 0 · 未变 3 · 旧版重现 0 · 检测失败 1"),
     "wrd_r 失败汇总");
   ok(html.includes("最近检查 2026-12-30 11:00:00")
     && html.includes("状态 正常 (HTTP 200)"), "每源最近检查状态");
-  ok(html.includes('class="changed">变化</span>') && html.includes("brdc-v2"),
+  ok(html.includes('class="changed">新版</span>') && html.includes("brdc-v2"),
     "记录表含变化标记与 ETag");
   ok(html.includes("本页记录每次检查（含失败），更新监测页只记录指纹变化事件"),
     "页面注明与更新监测的区别");

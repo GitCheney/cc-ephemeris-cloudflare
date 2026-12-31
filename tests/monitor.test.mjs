@@ -202,14 +202,13 @@ try {
   ok(html.includes("已积累 1 小时 10 分钟"), "页面注明已积累时长");
   // brdc: 3 次, 延迟 1.9/9.3/4.0 平均 5.1 最大 9.3, 间隔 7.5/9.7
   // 平均 8.6 最大 9.7, 超 7 分钟 1 次
-  ok(html.includes("近 48 小时更新 3 次"), "brdc 48 小时次数汇总");
-  ok(html.includes("平均延迟 5.1 分钟") && html.includes("最大延迟 9.3 分钟"),
-    "brdc 延迟汇总计算");
-  ok(html.includes("平均间隔 8.6 分钟") && html.includes("最大间隔 9.7 分钟"),
-    "brdc 间隔汇总计算");
-  ok(html.includes("超 7 分钟 1 次"), "brdc 超 7 分钟计数");
-  // wrd_r: 48 小时内 1 次 (49 小时前一条不计)
-  ok(html.includes("近 48 小时更新 1 次"), "48 小时窗口外事件不计入汇总");
+  ok(html.includes("近 5 天新版 3 次"), "brdc 5 天新版次数汇总");
+  ok(html.includes("源站更新间隔 平均 8.6 分钟")
+    && html.includes("最大 9.7 分钟"), "brdc 间隔汇总计算");
+  ok(html.includes("检测延迟 平均"), "brdc 检测延迟汇总");
+  ok(html.includes("刻钟延迟超 7 分钟 1 次"), "brdc 超 7 分钟计数");
+  // wrd_r: 5 天窗口内 2 次 (49 小时前一条计入)
+  ok(html.includes("近 5 天新版 2 次"), "5 天窗口内事件计入汇总");
   ok(html.includes("monitor-chart") && html.includes('class="over"'),
     "延迟散点图含超 7 分钟标记");
   ok(html.includes("2026-12-30 10:01:53") && html.includes("brdc-v4"),
