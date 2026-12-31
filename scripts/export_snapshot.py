@@ -603,6 +603,170 @@ def merge_cddis_supplement(docs: dict[str, dict], supplement: list[dict],
     return added
 
 
+# ---------------------------------------------------------------------------
+# NTRIP 广播星历流补充 (GLONASS RTCM 1020)
+#
+# BKG products.igs-ip.net:2101 BCEP02BKG0 为 GLO 专用广播星历流,
+# 约 5 秒重复播发。每轮同步连流抓取约 45 秒, 解析 1020 并入快照,
+# GLO 新鲜度从文件间隔变为同步轮次内实时。账号密码放 GitHub
+# Secrets (NTRIP_USER/NTRIP_PASS); 未配置/连流失败只警告跳过。
+# 1020 字段按 RTCM 10403 DF038-DF073 解码, 首次实测需与 BKG
+# 文件逐字段核对 (tb/tau_n/位置速度) 后才算验收。
+# ---------------------------------------------------------------------------
+
+import base64
+import socket
+
+
+class _BitReader:
+    def __init__(self, data: bytes):
+        self.data = data
+        self.pos = 0
+
+    def u(self, bits: int) -> int:
+        value = 0
+        for _ in range(bits):
+            byte = self.data[self.pos // 8]
+            value = (value << 1) | ((byte >> (7 - self.pos % 8)) & 1)
+            self.pos += 1
+        return value
+
+    def s(self, bits: int) -> int:
+        value = self.u(bits)
+        if value >= (1 << (bits - 1)):
+            value -= 1 << bits
+        return value
+
+
+def decode_rtcm1020(payload: bytes, now: float) -> dict | None:
+    """RTCM 1020 -> 与快照 GLO item 同形状记录。"""
+    r = _BitReader(payload)
+    if r.u(12) != 1020:
+        return None
+    prn = r.u(6)                       # DF038
+    freq_num = r.u(5) - 7              # DF040
+    r.u(1); r.u(1); r.u(2)             # DF041 DF042 DF043
+    r.u(12)                            # DF044 tk
+    r.u(1); r.u(1)                     # DF045 DF046
+    tb = r.u(7) * 900                  # DF047, 15 分钟单位, 莫斯科时
+    pos_x = r.s(27) * 2 ** -11         # DF048 km
+    vel_x = r.s(24) * 2 ** -20         # DF049 km/s
+    acc_x = r.s(5) * 2 ** -30          # DF050 km/s^2
+    pos_y = r.s(27) * 2 ** -11
+    vel_y = r.s(24) * 2 ** -20
+    acc_y = r.s(5) * 2 ** -30
+    pos_z = r.s(27) * 2 ** -11
+    vel_z = r.s(24) * 2 ** -20
+    acc_z = r.s(5) * 2 ** -30
+    r.u(1)                             # DF057 P3
+    gamma_n = r.s(11) * 2 ** -40       # DF058
+    r.u(2); r.u(1)                     # DF059 DF060
+    tau_n = r.s(22) * 2 ** -30         # DF061
+    r.s(5)                             # DF062 delta tau
+    age_op = r.u(5)                    # DF063 En
+    r.u(1); r.u(4)                     # DF064 DF065
+    nt = r.u(11)                       # DF066
+    r.u(2)                             # DF067 M
+    n4 = 0
+    if r.u(1):                         # DF068 additional data
+        r.u(11)                        # DF069 Na
+        r.s(32)                        # DF070 tau_c
+        n4 = r.u(5)                    # DF071 N4
+        r.s(22)                        # DF072 tau_gps
+        r.u(1)                         # DF073
+    # tb 为莫斯科时 (UTC+3) 当天秒数, 换算到最近的 UTC 时刻
+    now_dt = datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
+    moscow = now_dt + datetime.timedelta(hours=3)
+    epoch_moscow = moscow.replace(hour=0, minute=0, second=0,
+                                  microsecond=0) + \
+        datetime.timedelta(seconds=tb)
+    epoch_ts = int((epoch_moscow - datetime.timedelta(hours=3)).timestamp())
+    while epoch_ts - now > 12 * 3600:
+        epoch_ts -= 86400
+    while now - epoch_ts > 12 * 3600:
+        epoch_ts += 86400
+    return {
+        "sv": f"R{prn:02d}", "sys": "GLO", "prn": prn,
+        "sys_epoch_unix": epoch_ts, "epoch_utc": epoch_ts,
+        "week": None, "toe": None, "toc": None, "iode": None,
+        "health": 0, "source": "NTRIP_BCEP02", "source_count": 1,
+        "eph_type": "",
+        "params": {
+            "pos_x": pos_x * 1000, "pos_y": pos_y * 1000,
+            "pos_z": pos_z * 1000, "vel_x": vel_x * 1000,
+            "vel_y": vel_y * 1000, "vel_z": vel_z * 1000,
+            "acc_x": acc_x * 1000, "acc_y": acc_y * 1000,
+            "acc_z": acc_z * 1000, "tau_n": tau_n,
+            "gamma_n": gamma_n, "tb": tb, "health": 0,
+            "freq_num": freq_num, "age_op": age_op,
+            "nt": nt, "n4": n4, "na": 0,
+        },
+    }
+
+
+def ntrip_glo_items(now: float, duration: float = 45.0) -> list[dict]:
+    """连 BCEP02BKG0 抓流 duration 秒, 每星保留最新 1020。"""
+    user = os.environ.get("NTRIP_USER", "").strip()
+    password = os.environ.get("NTRIP_PASS", "").strip()
+    if not (user and password):
+        print("[ntrip] 未配置 NTRIP_USER/NTRIP_PASS, 跳过抓流",
+              file=sys.stderr)
+        return []
+    mount = os.environ.get("NTRIP_MOUNT", "BCEP02BKG0").strip()
+    auth = base64.b64encode(f"{user}:{password}".encode()).decode()
+    request = (
+        f"GET /{mount} HTTP/1.1\r\nHost: products.igs-ip.net\r\n"
+        "Ntrip-Version: Ntrip/2.0\r\n"
+        "User-Agent: NTRIP cc-ephemeris/1.0\r\n"
+        f"Authorization: Basic {auth}\r\nConnection: close\r\n\r\n")
+    latest: dict[str, dict] = {}
+    deadline = time.time() + duration
+    buffer = b""
+    with socket.create_connection(("products.igs-ip.net", 2101),
+                                  timeout=15) as sock:
+        sock.sendall(request.encode())
+        sock.settimeout(10)
+        header_done = False
+        while time.time() < deadline:
+            try:
+                chunk = sock.recv(65536)
+            except socket.timeout:
+                continue
+            if not chunk:
+                break
+            buffer += chunk
+            if not header_done:
+                split = buffer.find(b"\r\n\r\n")
+                if split < 0:
+                    continue
+                head = buffer[:split].decode("utf-8", errors="ignore")
+                if "200" not in head.splitlines()[0]:
+                    raise RuntimeError(f"caster 拒绝: {head.splitlines()[0]}")
+                buffer = buffer[split + 4:]
+                header_done = True
+            while True:
+                start = buffer.find(b"\xd3")
+                if start < 0:
+                    buffer = b""
+                    break
+                buffer = buffer[start:]
+                if len(buffer) < 3:
+                    break
+                length = ((buffer[1] & 0x03) << 8) | buffer[2]
+                if len(buffer) < 3 + length + 3:
+                    break
+                payload = buffer[3:3 + length]
+                buffer = buffer[3 + length + 3:]
+                item = decode_rtcm1020(payload, now)
+                if item is None:
+                    continue
+                prev = latest.get(item["sv"])
+                if prev is None or item["epoch_utc"] > prev["epoch_utc"]:
+                    latest[item["sv"]] = item
+    print(f"[ntrip] 抓流 {mount} 最新 GLO 记录 {len(latest)} 颗")
+    return list(latest.values())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--src", default=os.environ.get("EPH_SRC", "private-src/src"))
@@ -670,6 +834,12 @@ def main() -> int:
                 }
                 added = merge_cddis_supplement(
                     docs, cddis_supplement_items(time.time()), now)
+                try:
+                    added += merge_cddis_supplement(
+                        docs, ntrip_glo_items(time.time()), now)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[ntrip] 兜底抓流失败: {exc}",
+                          file=sys.stderr)
                 if not added:
                     print("[sync] CDDIS 无较新记录, 本次不上传 KV",
                           file=sys.stderr)
@@ -697,6 +867,13 @@ def main() -> int:
                     int(time.time()))
             except Exception as exc:  # noqa: BLE001
                 print(f"[cddis] 补充源失败 (不影响主同步): {exc}",
+                      file=sys.stderr)
+            try:
+                merge_cddis_supplement(
+                    docs, ntrip_glo_items(time.time()),
+                    int(time.time()))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[ntrip] 抓流失败 (不影响主同步): {exc}",
                       file=sys.stderr)
     finally:
         conn.close()
