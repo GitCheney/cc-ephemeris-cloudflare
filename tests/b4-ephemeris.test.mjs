@@ -93,17 +93,14 @@ check("710 字段顺序与协议一致", frames[0].keys.join(",") ===
   + "cuc,cus,crc,crs,cic,cis,i0,idot,Omega0,Omega_d,toc,tgd,af0,af1,af2,"
   + "flag,N,URA");
 const i02 = frames.find((f) => f.body.iPRN === 2).body;
-check("NavIC TOWC=ttm iodec=iode week=wire_week URA 原始值",
-  i02.TOWC === 373980 && i02.iodec === 192 && i02.week === 403
-  && i02.URA === 2 && i02.flag === 0);
+check("NavIC TOWC=ttm/12 (12 秒计数) iodec=iode week=wire_week",
+  i02.TOWC === 373980 / 12 && i02.iodec === 192 && i02.week === 403);
 check("NavIC L5/S health 同填 health", i02.L5_health === 0 && i02.S_health === 0);
-const expectedN = Math.sqrt(3.986005e14
-  / Math.pow(keplerParams.sqrt_a * keplerParams.sqrt_a, 3))
-  + keplerParams.delta_n;
-check("NavIC N 为改正平均角速度 (sqrt(mu/a^3)+delta_n)",
-  Math.abs(i02.N - expectedN) < 1e-15);
+check("NavIC flag/N/URA 与接收机口径一致填 0",
+  i02.flag === 0 && i02.N === 0 && i02.URA === 0);
 const i11 = frames.find((f) => f.body.iPRN === 11).body;
-check("NavIC ttm 缺失 TOWC 填 0", i11.TOWC === 0);
+check("NavIC ttm 缺失 TOWC 由 toe 推算 (toe/12+1)",
+  i11.TOWC === 374400 / 12 + 1);
 
 // b4_all / b4 纳入六系统; sys 筛选同样可用
 r = await getText("/api/v1/b4_all");
