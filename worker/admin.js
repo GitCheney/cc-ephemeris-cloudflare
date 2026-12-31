@@ -945,7 +945,10 @@ export async function recordSyncRun(env, run) {
         "INSERT OR REPLACE INTO sync_runs VALUES(?, ?, ?, ?, ?, ?)",
       ).bind(run.at, run.trigger, run.ok ? 1 : 0, run.error ?? null,
         run.snapshotAt ?? null,
-        run.latestEpochs ? JSON.stringify(run.latestEpochs) : null),
+        (run.latestEpochs || run.sourceModified)
+          ? JSON.stringify({ ...(run.latestEpochs || {}),
+              _source_modified: run.sourceModified ?? null })
+          : null),
       env.DB.prepare("DELETE FROM sync_runs WHERE at < ?")
         .bind(run.at - 7 * 86400),
     ]);
@@ -1070,9 +1073,15 @@ async function monitorPage(env, nowUnix) {
     try {
       const parsed = r.latest_epochs ? JSON.parse(r.latest_epochs) : null;
       if (parsed) {
+        const sourceModified = parsed._source_modified;
+        delete parsed._source_modified;
         epochs = Object.entries(parsed)
           .map(([sys, at]) => `${sys} ${at ? beijingParts(at).hm : "—"}`)
           .join(" · ");
+        if (sourceModified) {
+          epochs += ` · 源站更新 ${beijingParts(sourceModified).hm}`
+            + ` · 发现延迟 ${Math.max(0, (r.at - sourceModified) / 60).toFixed(1)} 分钟`;
+        }
       }
     } catch { /* 损坏记录按无历元处理 */ }
     return `<tr><td>${beijingStamp(r.at)}</td><td>${escapeHtml(r.trigger)}</td>`

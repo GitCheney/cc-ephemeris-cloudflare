@@ -600,20 +600,24 @@ async function fetchBkgFingerprint() {
 // (isolate 回收后失效, 以 D1 记录为准, 仅降级不漏同步)。
 let memorySyncState = null;
 
-// brdcHead 为本轮更新监测已取的 HEAD 结果 (scheduled 每分钟取一次,
-// 同步窗口检查直接复用, 不再重复 HEAD); 未传入时窗口内自行取。
-async function triggerQuarterHourSync(env, brdcHead = undefined) {
-  if (!env.GITHUB_TOKEN) return;
-  const nowUnix = Math.floor(Date.now() / 1000);
-  const windowStart = Math.floor(nowUnix / 900) * 900;
-  const offsetMinute = Math.floor((nowUnix - windowStart) / 60);
-  // 刻钟当分钟直接返回 (源站新文件尚未生成, +1 分钟首查)。
-  // 刻钟后 8..14 分钟为补触发区: 正常情况下 +7 分钟强制点已
-  // dispatch 并记录 window_start, 下方同窗口判定会直接返回;
-  // 只有强制点被错过 (Cron 漏触发/延迟) 或 +7 dispatch 失败未
-  // 记录时, 补触发区才真正触发, 避免整轮同步丢失等到下一刻钟。
-  if (offsetMinute < SYNC_WINDOW_FIRST_MINUTE) return;
+// 同步触发 (2026-12-31 优化, 依据后台监测数据):
+// - 不再绑刻钟窗口: 源站更新间隔平均 19.3/最大 58.6 分钟,
+//   指纹一变化立即触发; 每分钟 Cron 内约每 20 秒查一次 HEAD
+//   (单次成功率约 63%, 3 次至少成功一次约 95%), 检测延迟
+//   目标 1 分钟内, 源站更新到网页可用目标 2 分钟内。
+// - 补触发: dispatch 后 2 分钟快照仍未落地 (生成时刻早于
+//   触发时刻) 立即补触发, 同一指纹最多 3 次, 不等下一刻钟。
+// - 保底强制: 距上次快照/触发超过 20 分钟仍无新版时强制
+//   同步 (刷新 NavIC 等不体现在 brdc 指纹上的来源)。
+// - 稳定性: dispatch 失败不记录指纹, 下一轮重试; 快照合并
+//   只进不退在 export_snapshot.py 侧保证, 失败保留旧快照。
+const SYNC_RETRY_AFTER_SECONDS = 120;
+const SYNC_MAX_ATTEMPTS = 3;
+const SYNC_FORCE_AFTER_SECONDS = 20 * 60;
 
+async function triggerSync(env, brdcHead = undefined) {
+  if (!env.GITHUB_TOKEN) return false;
+  const nowUnix = Math.floor(Date.now() / 1000);
   const [health, fingerprint, stateRaw] = await Promise.all([
     readDoc(env, "health"),
     brdcHead !== undefined
@@ -628,35 +632,25 @@ async function triggerQuarterHourSync(env, brdcHead = undefined) {
     && (memorySyncState.dispatched_at || 0) > (state?.dispatched_at || 0)) {
     state = memorySyncState;
   }
-  // 本窗口已触发过: 不重复 (含补触发区)
-  if (state?.window_start === windowStart) return;
-
-  // 无基线指纹 (首次运行/强制同步时 HEAD 失败未记录) 不算变化:
-  // 本窗口已有新快照时不因缺基线重复同步, 快照陈旧时由下方
-  // noBaseline/强制点触发并建立基线。
   const changed = fingerprint !== null && state?.etag != null
     && fingerprint !== state.etag;
-  const noBaseline = !state && snapshotAt < windowStart;
-  // 上一窗口 dispatch 后快照仍未落地: 同步失败, 本窗口立即重试
-  const lost = (state?.dispatched_at || 0) > snapshotAt;
-  const force = offsetMinute >= SYNC_WINDOW_FORCE_MINUTE;
-  // 本窗口已有新快照落地 (备份 schedule/手动同步) 且指纹未再
-  // 变化: 不重复强制同步。指纹已变化说明快照之后源站又更新,
-  // 仍须同步; HEAD 失败取不到指纹时本窗口已有快照, 变化留待
-  // 下一窗口检出, 不在本窗口盲目重复。
-  if (snapshotAt >= windowStart && !changed && !lost) return;
-  if (!changed && !lost && !force && !noBaseline) return; // 未变化: 等下一分钟重试
-  // 补触发区只补强制点: 指纹变化本应在窗口内已触发, 若窗口内
-  // Cron 整体漏触发, changed/lost/force 任一成立都会走到这里补上。
+  const landed = snapshotAt >= (state?.dispatched_at || 0);
+  const retry = !changed && state?.dispatched_at && !landed
+    && nowUnix - state.dispatched_at >= SYNC_RETRY_AFTER_SECONDS
+    && (state.attempts || 1) < SYNC_MAX_ATTEMPTS;
+  const force = !changed && !retry
+    && nowUnix - Math.max(snapshotAt, state?.dispatched_at || 0)
+      >= SYNC_FORCE_AFTER_SECONDS;
+  const noBaseline = !state
+    && nowUnix - snapshotAt >= SYNC_FORCE_AFTER_SECONDS;
+  if (!changed && !retry && !force && !noBaseline) return false;
 
+  const trigger = changed ? "ETag变化" : retry ? "未落地补触发"
+    : noBaseline ? "无基线" : "保底强制";
   const res = await githubApi(env, "/actions/workflows/sync.yml/dispatches", {
     method: "POST",
     body: JSON.stringify({ ref: "main" }),
   }).catch(() => null);
-  // dispatch 失败不记录状态, 窗口内下一分钟 (或补触发区/下一
-  // 窗口) 重试, 不漏同步; 失败原因记日志便于排查 (token 失效等)。
-  const trigger = changed ? "ETag变化" : lost ? "上轮未落地重试"
-    : noBaseline ? "无基线" : "强制同步";
   if (!res || !res.ok) {
     console.error("[sync] workflow dispatch failed:",
       res ? `HTTP ${res.status}` : "network error");
@@ -664,18 +658,17 @@ async function triggerQuarterHourSync(env, brdcHead = undefined) {
       at: nowUnix, trigger, ok: false,
       error: res ? `HTTP ${res.status}` : "网络错误",
       snapshotAt: snapshotAt || null, latestEpochs: null,
+      sourceModified: brdcHead?.lastModified ?? null,
     });
-    return;
+    return "failed";
   }
   memorySyncState = {
-    // HEAD 失败时保留旧指纹, 避免下轮误判变化; 强制点保证不漏同步
     etag: fingerprint ?? state?.etag ?? null,
     dispatched_at: nowUnix,
-    window_start: windowStart,
+    attempts: retry ? (state.attempts || 1) + 1 : 1,
+    source_modified: brdcHead?.lastModified ?? state?.source_modified ?? null,
   };
   await writeStateValue(env, SYNC_STATE_KEY, JSON.stringify(memorySyncState));
-  // 同步结果记录: 触发来源/成败/触发时快照各系统最新历元,
-  // 供后台区分源站停更、检测路失败与同步未跑 (失败不阻断同步)
   const systemsDoc = await readDoc(env, "systems").catch(() => null);
   const latestEpochs = {};
   for (const item of systemsDoc?.items || []) {
@@ -688,7 +681,9 @@ async function triggerQuarterHourSync(env, brdcHead = undefined) {
     at: nowUnix, trigger, ok: true, error: null,
     snapshotAt: snapshotAt || null,
     latestEpochs: Object.keys(latestEpochs).length ? latestEpochs : null,
+    sourceModified: memorySyncState.source_modified,
   });
+  return true;
 }
 
 async function monthlyKeepalive(env) {
@@ -720,14 +715,25 @@ export default {
         const startUnix = Math.floor(Date.now() / 1000);
         const scheduledUnix = Math.floor(
           (event.scheduledTime || Date.now()) / 1000);
-        const brdcHead = await fetchMonitorHeadDetailed(BKG_BRDC_URL)
-          .catch((err) => {
-            console.error("[sync] brdc_last HEAD failed:", err);
-            return null;
-          });
-        await triggerQuarterHourSync(env, brdcHead).catch((err) => {
-          console.error("[sync] triggerQuarterHourSync failed:", err);
-        });
+        // 每分钟内约每 20 秒查一次: 单次 HEAD 成功率约 63%,
+        // 3 次至少成功一次约 95%, 指纹变化立即触发同步
+        let brdcHead = null;
+        for (let i = 0; i < 3; i++) {
+          if (i > 0) {
+            await new Promise((resolve) => setTimeout(resolve, 20000));
+          }
+          brdcHead = await fetchMonitorHeadDetailed(BKG_BRDC_URL)
+            .catch((err) => {
+              console.error("[sync] brdc_last HEAD failed:", err);
+              return null;
+            });
+          const dispatched = await triggerSync(env, brdcHead)
+            .catch((err) => {
+              console.error("[sync] triggerSync failed:", err);
+              return false;
+            });
+          if (dispatched) break; // 已触发或触发失败: 本分钟不再查
+        }
         await collectSourceUpdates(
           env, startUnix, brdcHead, scheduledUnix,
         ).catch((err) => {
