@@ -22,18 +22,20 @@
 .split[data-cols="2"] thead th:nth-child(7),
 .split[data-cols="2"] tbody td:nth-child(7) { display: none; width: 0; padding: 0; }
 .split[data-cols="2"] .d .y { display: none; }
-/* 列宽按可见 7 列重排(合计 100%, 数据源列宽归零不占位), 按最小两栏表宽
- * 520px 逐列核最长内容: 卫星 G01≈39px, PRN 表头≈39px,
- * 历元/接收“12-31 17:59:42”≈109px, 龄期“未来 1h13m”≈86px,
- * 周/周内秒“2451 / 381600”≈99px, IODE 表头≈39px, 均不截断 */
-.split[data-cols="2"] th:nth-child(1) { width: 7.5%; }
-.split[data-cols="2"] th:nth-child(2) { width: 7.5%; }
-.split[data-cols="2"] th:nth-child(3) { width: 21%; }
+/* 列宽按可见 7 列匀称分配(合计 100%, 数据源列宽归零不占位): 每列在最长
+ * 内容外留相近余量, 列间视觉间距一致, 龄期与周/周内秒之间不紧贴。
+ * 龄期预留最长“未来 3h59m”(与“未来 1h28m”同长≈68px)完整显示空间。
+ * 最小两栏表宽 520px 时: 卫星44/PRN44/历元104/龄期86/周96/IODE44/接收101px,
+ * 均大于最长内容(历元接收“12-31 17:59:42”≈94px, 龄期≈68px,
+ * 周“2451 / 381600”≈80px)加左右内边距, 不截断 */
+.split[data-cols="2"] th:nth-child(1) { width: 8.5%; }
+.split[data-cols="2"] th:nth-child(2) { width: 8.5%; }
+.split[data-cols="2"] th:nth-child(3) { width: 20%; }
 .split[data-cols="2"] th:nth-child(4) { width: 16.5%; }
-.split[data-cols="2"] th:nth-child(5) { width: 19%; }
-.split[data-cols="2"] th:nth-child(6) { width: 7.5%; }
+.split[data-cols="2"] th:nth-child(5) { width: 18.5%; }
+.split[data-cols="2"] th:nth-child(6) { width: 8.5%; }
 .split[data-cols="2"] th:nth-child(7) { width: 0; }
-.split[data-cols="2"] th:nth-child(8) { width: 21%; }
+.split[data-cols="2"] th:nth-child(8) { width: 19.5%; }
 
 /* ---------- 星座小节 ---------- */
 .results { margin-bottom: 20px; }
@@ -94,12 +96,13 @@
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: .04em;
-  text-align: left;
+  text-align: center;
   white-space: nowrap;
   border-bottom: 1.5px solid var(--border);
 }
 .split tbody td {
   padding: 9px 8px;
+  text-align: center;
   border-bottom: 1px solid var(--border);
   font-size: 14px;
   white-space: nowrap;

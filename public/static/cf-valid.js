@@ -131,7 +131,7 @@ async function main() {
       ? grouped.map(([sys, items]) => sectionHtml(sys, items)).join('')
       : '<p class="glass panel card-note">暂无有效星历，请等待下一次同步。</p>';
     // 表格渲染完再加载原版双栏布局逻辑 (它在加载时扫描 .split)
-    await import('./valid.js?v=20261231g');
+    await import('./valid.js?v=20261231i');
   } catch (e) {
     mainEl.innerHTML = `<p class="glass panel card-note">加载失败：${esc(e.message)}，请稍后刷新。</p>`;
   }
