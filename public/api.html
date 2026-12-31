@@ -120,14 +120,14 @@
 
       <section class="glass api-group" aria-label="B4 星历加注帧">
         <h2>B4 星历加注帧</h2>
-        <p class="card-note">把有效星历格式化为 B4 协议加注帧文本（GPS/BDS/GAL 为 606/626 命令，GLONASS 为 607 命令），一行一帧。仅覆盖 GPS、BDS、GLO、GAL 四系统。</p>
+        <p class="card-note">把有效星历格式化为 B4 协议加注帧文本（GPS/BDS/QZSS 为 606 命令，GLONASS 为 607 命令，Galileo 为 626 命令，NavIC 为 710 命令），一行一帧。覆盖 GPS、BDS、GLO、GAL、QZSS、NAVIC 六系统。</p>
 
         <article class="api-ep">
           <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/b4</code>
             <span class="api-actions"><a class="btn-ghost" href="/api/v1/b4?sys=BDS" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/b4?sys=BDS">复制示例</button></span></div>
-          <p class="api-desc">B4 加注帧，可按系统/卫星筛选；不带参数返回四系统全部。</p>
+          <p class="api-desc">B4 加注帧，可按系统/卫星筛选；不带参数返回六系统全部。</p>
           <dl class="api-params">
-            <dt>sys</dt><dd>系统筛选：GPS/BDS/GLO/GAL</dd>
+            <dt>sys</dt><dd>系统筛选：GPS/BDS/GLO/GAL/QZSS/NAVIC</dd>
             <dt>sv</dt><dd>卫星编号，如 <code>C07</code></dd>
           </dl>
           <p class="api-resp"><strong>响应：</strong>纯文本，一行一帧（<code>FF+长度+命令+JSON</code>）。</p>
@@ -136,14 +136,14 @@
         <article class="api-ep">
           <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/b4_all</code>
             <span class="api-actions"><a class="btn-ghost" href="/api/v1/b4_all" target="_blank" rel="noopener">打开</a><button type="button" class="btn-ghost" data-copy="/api/v1/b4_all">复制</button></span></div>
-          <p class="api-desc">四系统全部 B4 加注帧（同 <code>/api/v1/b4</code> 无参数）。支持 <code>sv</code> 筛选单星。</p>
+          <p class="api-desc">六系统全部 B4 加注帧（同 <code>/api/v1/b4</code> 无参数）。支持 <code>sv</code> 筛选单星。</p>
           <p class="api-resp"><strong>响应：</strong>纯文本，一行一帧。</p>
         </article>
 
         <article class="api-ep">
-          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/b4_gps · /api/v1/b4_bds · /api/v1/b4_glo · /api/v1/b4_gal</code>
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/b4_gps · /api/v1/b4_bds · /api/v1/b4_glo · /api/v1/b4_gal · /api/v1/b4_qzss · /api/v1/b4_navic</code>
             <span class="api-actions"><a class="btn-ghost" href="/api/v1/b4_bds" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/b4_bds">复制示例</button></span></div>
-          <p class="api-desc">按系统取 B4 加注帧：GPS、北斗、GLONASS、Galileo 各一个固定地址。支持 <code>sv</code> 筛选单星。</p>
+          <p class="api-desc">按系统取 B4 加注帧：GPS、北斗、GLONASS、Galileo、QZSS、NavIC 各一个固定地址。支持 <code>sv</code> 筛选单星。</p>
           <p class="api-resp"><strong>响应：</strong>纯文本，一行一帧。</p>
         </article>
       </section>
