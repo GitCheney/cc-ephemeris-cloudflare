@@ -363,4 +363,31 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
     "每个系统标题可折叠箭头指示默认展开状态存localStorage链接在按钮外展开恢复两栏");
 }
 
+{ // 星历详情 N 派生显示: URA 是 RINEX 原始字段(params.ura), N 非原始字段,
+  // 为改正平均角速度 sqrt(mu/a^3)+delta_n 计算值, 五开普勒系统统一显示, GLONASS 无
+  const detail = await import(pub("/static/eph-detail.js"));
+  const navic = { sqrt_a: 6493.38265419, delta_n: 3.398713e-9, ura: 2 };
+  const expectN = Math.sqrt(3.986005e14 / Math.pow(navic.sqrt_a ** 2, 3)) + navic.delta_n;
+  ok(detail.correctedMeanMotion("NAVIC", navic) === expectN &&
+     detail.fmtParam(expectN) === "7.292496e-5" &&
+     detail.correctedMeanMotion("NAVIC", {}) === null &&
+     detail.correctedMeanMotion("GLO", navic) === null,
+    "详情N为派生计算值与710口径一致缺sqrt_a或GLONASS不显示");
+  ok(["GPS", "BDS", "GAL", "QZSS", "NAVIC"].every((sys) =>
+       detail.PARAM_GROUPS[sys].some((g) => g.keys.includes("mean_motion_n"))) &&
+     !JSON.stringify(detail.PARAM_GROUPS.GLO).includes("mean_motion_n") &&
+     detail.PARAM_LABELS.mean_motion_n[1].includes("计算") &&
+     detail.PARAM_LABELS.ura[0] === "URA",
+    "五开普勒系统详情均含N标注计算GLONASS无URA原始字段保留");
+  const chain = ["/static/home.js", "/static/skyplot.js", "/static/sat-detail.js"]
+    .map((f) => readFileSync(pub(f), "utf8")).join("");
+  const pagesHtml = ["/index.html", "/map.html", "/orbit.html", "/skyplot.html", "/valid.html"]
+    .map((f) => readFileSync(pub(f), "utf8")).join("");
+  ok((chain.match(/eph-detail\.js\?v=20261231j/g) || []).length === 3 &&
+     pagesHtml.includes("home.js?v=20261231j") &&
+     pagesHtml.includes("skyplot.js?v=20261231j") &&
+     (pagesHtml.match(/sat-detail\.js\?v=20261231j/g) || []).length === 4,
+    "详情弹窗脚本链版本号bump至20261231j防缓存旧版");
+}
+
 console.log(`\n${n} assertions passed`);
