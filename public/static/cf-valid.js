@@ -4,7 +4,7 @@
 const NAMES = { GPS: 'GPS', BDS: '北斗', GAL: 'Galileo', GLO: 'GLONASS', QZSS: 'QZSS', NAVIC: 'NavIC' };
 const COLORS = { GPS: '#58a6ff', BDS: '#f778ba', GAL: '#3fb950', GLO: '#d29922', QZSS: '#00b8a9', NAVIC: '#ff6b6b' };
 const ORDER = ['GPS', 'BDS', 'GAL', 'GLO', 'QZSS', 'NAVIC'];
-const B4_SYS = { GPS: 'b4_gps', BDS: 'b4_bds', GLO: 'b4_glo', GAL: 'b4_gal' };
+const B4_SYS = { GPS: 'b4_gps', BDS: 'b4_bds', GLO: 'b4_glo', GAL: 'b4_gal', QZSS: 'b4_qzss', NAVIC: 'b4_navic' };
 /* 六个系统全部内部拆左右两栏(含颗数少的 QZSS/NavIC, 左右各半) */
 const SPLIT_SYS = new Set(['GPS', 'BDS', 'GAL', 'GLO', 'QZSS', 'NAVIC']);
 
@@ -131,7 +131,7 @@ async function main() {
       ? grouped.map(([sys, items]) => sectionHtml(sys, items)).join('')
       : '<p class="glass panel card-note">暂无有效星历，请等待下一次同步。</p>';
     // 表格渲染完再加载原版双栏布局逻辑 (它在加载时扫描 .split)
-    await import('./valid.js?v=20261231e');
+    await import('./valid.js?v=20261231f');
   } catch (e) {
     mainEl.innerHTML = `<p class="glass panel card-note">加载失败：${esc(e.message)}，请稍后刷新。</p>`;
   }
