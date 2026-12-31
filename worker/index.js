@@ -358,14 +358,23 @@ function b4Frame(cmd, payload) {
 
 function b4Kepler(rec, itype, cmd) {
   const p = rec.params;
+  // week 口径 (2026-12-31 六系统逐字段核对): wire_week 已是各系统电文
+  // 周数 —— GPS/QZSS 为完整周模 1024 (如 403), BDS 为 BDT 周全值
+  // (如 1095), GAL 为 GST 周全值 (如 1427)。协议表备注虽写"模 1024",
+  // 但协议真实示例 BDS week=1092、GAL week=1424 均未取模, 故不取模。
+  // wire_week 缺失时按系统由 rec.week 推导: GAL rec.week 为 GPS 周,
+  // GST 周 = GPS 周 - 1024; BDS rec.week 即 BDT 周; GPS/QZSS 取模。
+  const weekFallback = rec.week == null ? null
+    : rec.sys === "GAL" ? rec.week - 1024
+    : rec.sys === "BDS" ? rec.week
+    : rec.week % 1024;
   const payload = {
     iType: itype,
     iPRN: rec.prn,
-    // 606 协议 week 为模 1024: wire_week 即电文周数, 缺失时由完整周数取模
-    week: cmd === 606
-      ? (p.wire_week ?? (rec.week == null ? null : rec.week % 1024))
-      : (p.wire_week ?? null),
-    IODC: cmd === 626 ? (p.iodnav ?? p.iode ?? null) : (p.iodc ?? null),
+    week: b4Int(p.wire_week ?? weekFallback),
+    // 626 的 IODC 字段对应 Galileo IODnav; 606 取 iodc
+    // (BDS 的 iodc 入库时已映射为 AODC, IODE 为 AODE, AODO 无源置 0)
+    IODC: b4Int(cmd === 626 ? (p.iodnav ?? p.iode) : p.iodc),
     toc: b4Int(rec.toc),
     af2: p.af2 ?? null,
     af1: p.af1 ?? null,
@@ -385,6 +394,8 @@ function b4Kepler(rec, itype, cmd) {
     i0: p.i0 ?? null,
     w: p.omega ?? null,
     Omega_d: p.omega_dot ?? null,
+    // tgd 来源 (入库时已统一): GPS/QZSS 为电文 TGD; BDS 为 TGD1
+    // (bgd_b1i, B1I 相对 B3I); GAL 为 BGD E5b/E1 (bgd_e5b, I/NAV 主用)
     tgd: p.tgd ?? null,
   };
   if (cmd === 606) {
@@ -404,12 +415,20 @@ function b4Kepler(rec, itype, cmd) {
 // 实测有 ttm 的星 ttm = toe+12, 即 TOWC = toe/12+1。接收机 show irnsseph
 // 的 TOWC 为最近收到子帧的计数, 随接收时刻变化, 与历元无固定差值。
 // L5_health/S_health 源数据只有一个 health, 两字段同填该值;
-// iodec 取星历期号 iode。flag/N/URA 接收机实测恒为 0 (未填充的派生/
-// 保留字段, N 由设备按 sqrtA+delta_n 自行计算), 与接收机口径一致填 0。
+// iodec 取星历期号 iode。flag 源数据无对应项填 0; N/URA 有数据即填写:
+// N 为改正平均角速度 sqrt(mu/a^3)+delta_n (mu=3.986005e14, a=sqrtA^2,
+// sqrtA 缺失/无效填 0); URA 取 params.ura 原始值取整 (协议 int),
+// 缺失填 0, 异常值 (如 I11 ura=8192) 亦按原值填写不截断。
 function b4Navic(rec) {
   const p = rec.params;
   const towRef = p.ttm ?? (rec.toe == null ? null : rec.toe + 12);
   const towCount = towRef == null ? 0 : Math.round(towRef / 12);
+  const sqrtA = Number(p.sqrt_a);
+  const meanMotion = Number.isFinite(sqrtA) && sqrtA > 0
+    ? Math.sqrt(3.986005e14 / Math.pow(sqrtA * sqrtA, 3))
+      + (Number.isFinite(Number(p.delta_n)) && p.delta_n != null
+        ? Number(p.delta_n) : 0)
+    : 0;
   return b4Frame(710, {
     iType: 16,
     iPRN: rec.prn,
@@ -417,7 +436,7 @@ function b4Navic(rec) {
     L5_health: b4Int(p.health) ?? 0,
     iodec: b4Int(p.iode) ?? 0,
     S_health: b4Int(p.health) ?? 0,
-    week: p.wire_week ?? (rec.week == null ? null : rec.week % 1024),
+    week: b4Int(p.wire_week ?? (rec.week == null ? null : rec.week % 1024)),
     toe: b4Int(rec.toe),
     sqrtA: p.sqrt_a ?? null,
     delta_n: p.delta_n ?? null,
@@ -440,18 +459,21 @@ function b4Navic(rec) {
     af1: p.af1 ?? null,
     af2: p.af2 ?? null,
     flag: 0,
-    N: 0,
-    URA: 0,
+    N: meanMotion,
+    URA: b4Int(p.ura) ?? 0,
   });
 }
 
 function b4Glonass(rec) {
   const p = rec.params;
-  // valid 文档的 tau_n 已由 record_to_api 取负为 ICD TauN, 与 b4.py 口径一致
+  // valid 文档的 tau_n 已由 record_to_api 取负为 ICD TauN, 与 b4.py 口径一致;
+  // tb 入库时已算为 UTC+3 当日秒数 (模 86400); 位置/速度/加速度已转 SI
+  // (m、m/s、m/s^2); NA 在 RINEX 中不存在置 0 (协议示例亦为 0, 与
+  // 四年期内天序号 nt 不是同一字段), N4 为四年周期序号。
   return b4Frame(607, {
     iType: 2,
     iPRN: rec.prn,
-    tb: p.tb ?? null,
+    tb: b4Int(p.tb),
     x: p.pos_x ?? null,
     y: p.pos_y ?? null,
     z: p.pos_z ?? null,
@@ -463,7 +485,7 @@ function b4Glonass(rec) {
     zdd: p.acc_z ?? null,
     tn: p.tau_n ?? null,
     facc: p.gamma_n ?? null,
-    NA: 0,
+    NA: b4Int(p.na) ?? 0,
     N4: b4Int(p.n4),
   });
 }
