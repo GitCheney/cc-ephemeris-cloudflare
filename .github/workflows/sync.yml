@@ -92,4 +92,7 @@ jobs:
           # CDDIS GPS/GLO 小时补充源 Earthdata Bearer 令牌
           # (约 90 天过期需续期; 未配置时脚本自动跳过补充源)
           EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
+          # NTRIP 广播星历流 (BCEP02BKG0 GLO) 账号密码
+          NTRIP_USER: ${{ secrets.NTRIP_USER }}
+          NTRIP_PASS: ${{ secrets.NTRIP_PASS }}
         run: python scripts/export_snapshot.py --out out --upload-kv
