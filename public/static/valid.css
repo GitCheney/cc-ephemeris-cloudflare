@@ -22,16 +22,18 @@
 .split[data-cols="2"] thead th:nth-child(7),
 .split[data-cols="2"] tbody td:nth-child(7) { display: none; width: 0; padding: 0; }
 .split[data-cols="2"] .d .y { display: none; }
-/* 列宽按可见 7 列重排(合计 100%, 数据源列宽归零不占位):
- * PRN 给足表头宽度不截断, 历元/接收只留月-日时刻所需宽度不留空白列 */
-.split[data-cols="2"] th:nth-child(1) { width: 9.5%; }
-.split[data-cols="2"] th:nth-child(2) { width: 8.5%; }
+/* 列宽按可见 7 列重排(合计 100%, 数据源列宽归零不占位), 按最小两栏表宽
+ * 520px 逐列核最长内容: 卫星 G01≈39px, PRN 表头≈39px,
+ * 历元/接收“12-31 17:59:42”≈109px, 龄期“未来 1h13m”≈86px,
+ * 周/周内秒“2451 / 381600”≈99px, IODE 表头≈39px, 均不截断 */
+.split[data-cols="2"] th:nth-child(1) { width: 7.5%; }
+.split[data-cols="2"] th:nth-child(2) { width: 7.5%; }
 .split[data-cols="2"] th:nth-child(3) { width: 21%; }
-.split[data-cols="2"] th:nth-child(4) { width: 11.5%; }
-.split[data-cols="2"] th:nth-child(5) { width: 20%; }
-.split[data-cols="2"] th:nth-child(6) { width: 9%; }
+.split[data-cols="2"] th:nth-child(4) { width: 16.5%; }
+.split[data-cols="2"] th:nth-child(5) { width: 19%; }
+.split[data-cols="2"] th:nth-child(6) { width: 7.5%; }
 .split[data-cols="2"] th:nth-child(7) { width: 0; }
-.split[data-cols="2"] th:nth-child(8) { width: 20.5%; }
+.split[data-cols="2"] th:nth-child(8) { width: 21%; }
 
 /* ---------- 星座小节 ---------- */
 .results { margin-bottom: 20px; }
@@ -86,7 +88,7 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  padding: 8px 12px;
+  padding: 8px 8px;
   background: var(--bg);
   color: var(--muted);
   font-size: 12.5px;
@@ -97,7 +99,7 @@
   border-bottom: 1.5px solid var(--border);
 }
 .split tbody td {
-  padding: 9px 12px;
+  padding: 9px 8px;
   border-bottom: 1px solid var(--border);
   font-size: 14px;
   white-space: nowrap;
@@ -129,8 +131,8 @@
 .split td.wk { font-size: 13px; }
 
 /* ---------- 两栏时收紧 (字号只降一级, 再小就看不清了) ---------- */
-.split[data-cols="2"] thead th { padding: 6px 4px; font-size: 11.5px; letter-spacing: 0; }
-.split[data-cols="2"] tbody td { padding: 7px 4px; font-size: 12.5px; }
+.split[data-cols="2"] thead th { padding: 6px 3px; font-size: 11.5px; letter-spacing: 0; }
+.split[data-cols="2"] tbody td { padding: 7px 3px; font-size: 12.5px; }
 .split[data-cols="2"] td.time, .split[data-cols="2"] td.seen,
 .split[data-cols="2"] td.num, .split[data-cols="2"] td.wk { font-size: 11px; }
 .split[data-cols="2"] td.iode { font-size: 12px; }
@@ -142,13 +144,15 @@
   /* 数据源全库统一为“IGS网络”, 窄屏先舍这一列, 免得整行横着溢出 */
   .split thead th:nth-child(7),
   .split tbody td:nth-child(7) { display: none; }
+  .split thead th { padding: 6px 6px; }
+  .split tbody td { padding: 8px 6px; }
 }
 
 @media (max-width: 760px) {
   .valid-main { padding-top: 6px; }
   .split { grid-template-columns: minmax(0, 1fr); }
-  .split tbody td { padding: 8px 8px; }
-  .split thead th { padding: 6px 8px; }
+  .split tbody td { padding: 8px 5px; }
+  .split thead th { padding: 6px 5px; }
   /* 窄屏只留时刻: 同组同日期时表头已经写明北京时间 */
   .split[data-same-day="1"] .d { display: none; }
 }
