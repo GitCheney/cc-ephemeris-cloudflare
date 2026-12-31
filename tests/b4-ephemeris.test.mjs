@@ -29,8 +29,8 @@ const mkItem = (sv, sys, params) => ({
 });
 const items = [
   mkItem("G01", "GPS", { ...keplerParams }),
-  mkItem("C07", "BDS", { ...keplerParams }),
-  mkItem("E11", "GAL", { ...keplerParams, iodnav: 42 }),
+  mkItem("C07", "BDS", { ...keplerParams, wire_week: 1095 }),
+  mkItem("E11", "GAL", { ...keplerParams, iodnav: 42, wire_week: 1427 }),
   mkItem("J02", "QZSS", { ...keplerParams }),
   mkItem("I02", "NAVIC", {
     ...keplerParams, health: 0, ura: 2, iode: 192, iodc: 0, ttm: 373980,
@@ -96,11 +96,16 @@ const i02 = frames.find((f) => f.body.iPRN === 2).body;
 check("NavIC TOWC=ttm/12 (12 秒计数) iodec=iode week=wire_week",
   i02.TOWC === 373980 / 12 && i02.iodec === 192 && i02.week === 403);
 check("NavIC L5/S health 同填 health", i02.L5_health === 0 && i02.S_health === 0);
-check("NavIC flag/N/URA 与接收机口径一致填 0",
-  i02.flag === 0 && i02.N === 0 && i02.URA === 0);
+const expectedN = Math.sqrt(
+  3.986005e14 / Math.pow(keplerParams.sqrt_a ** 2, 3))
+  + keplerParams.delta_n;
+check("NavIC flag 填 0, N=sqrt(mu/a^3)+delta_n 计算填写, URA 填原值",
+  i02.flag === 0 && Math.abs(i02.N - expectedN) < 1e-15 && i02.URA === 2);
 const i11 = frames.find((f) => f.body.iPRN === 11).body;
 check("NavIC ttm 缺失 TOWC 由 toe 推算 (toe/12+1)",
   i11.TOWC === 374400 / 12 + 1);
+check("NavIC URA 异常值 8192 亦按原值填写, N 同样计算填写",
+  i11.URA === 8192 && Math.abs(i11.N - expectedN) < 1e-15);
 
 // b4_all / b4 纳入六系统; sys 筛选同样可用
 r = await getText("/api/v1/b4_all");
@@ -126,5 +131,25 @@ for (const [route, cmd, itype] of [["b4_gps", "606", 0], ["b4_bds", "606", 1],
     frames.length === 1 && frames[0].cmd === cmd
     && frames[0].body.iType === itype);
 }
+// 六系统逐字段核对 (2026-12-31): week 口径与字段顺序
+r = await getText("/api/v1/b4_bds");
+frames = parseFrames(r.text);
+check("BDS week=BDT 周全值 1095 不取模 (协议示例 1092)",
+  frames[0].body.week === 1095);
+r = await getText("/api/v1/b4_gal");
+frames = parseFrames(r.text);
+check("GAL week=GST 周全值 1427 不取模 (协议示例 1424) IODC=IODnav",
+  frames[0].body.week === 1427 && frames[0].body.IODC === 42);
+check("626 字段顺序与协议一致 (无 IODE/AODO)", frames[0].keys.join(",") ===
+  "iType,iPRN,week,IODC,toc,af2,af1,af0,delta_n,m0,crs,cuc,cus,cic,cis,"
+  + "crc,e,sqrtA,toe,Omega0,i0,w,Omega_d,tgd,Idot");
+r = await getText("/api/v1/b4_glo");
+frames = parseFrames(r.text);
+check("607 字段顺序与协议一致", frames[0].keys.join(",") ===
+  "iType,iPRN,tb,x,y,z,xd,yd,zd,xdd,ydd,zdd,tn,facc,NA,N4");
+check("GLO tb/NA/N4/tn/facc 映射",
+  frames[0].body.tb === 100 && frames[0].body.NA === 0
+  && frames[0].body.N4 === 7 && frames[0].body.tn === 1e-6
+  && frames[0].body.facc === 0);
 
 console.log(`b4-ephemeris: ${passed} 项全部通过`);
