@@ -322,9 +322,9 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
      cfValidJs.includes("function dateHtml(bj)") &&
      cfValidJs.includes('<span class="y">${bj.slice(0, 5)}</span>') &&
      cfValidJs.includes('title="${esc(epochBj)}"') &&
-     cfValidJs.includes("import('./valid.js?v=20261231g')") &&
-     validHtml.includes("/static/valid.css?v=20261231g") &&
-     validHtml.includes("/static/cf-valid.js?v=20261231g") &&
+     cfValidJs.includes("import('./valid.js?v=20261231i')") &&
+     validHtml.includes("/static/valid.css?v=20261231i") &&
+     validHtml.includes("/static/cf-valid.js?v=20261231i") &&
      validHtml.includes('id="valid-count"') && validHtml.includes("下载 JSON"),
     "拆栏不看同组日期跨午夜也拆六系统全拆含QZSSNavIC左右各半版本号bump");
   const widths = [...validCss.matchAll(/\.split\[data-cols="2"\] th:nth-child\((\d)\) \{ width: ([\d.]+)(%?); \}/g)]
@@ -332,14 +332,16 @@ ok(ctlJs.includes("window.CTL_AIRPORTS") && ctlJs.includes("6371.0088") &&
   ok(widths.length === 8 &&
      widths.reduce((s, [, w]) => s + w, 0) === 100 &&
      widths.find(([i]) => i === 2)[1] >= 7.5 &&
-     widths.find(([i]) => i === 4)[1] >= 16 &&
+     widths.find(([i]) => i === 4)[1] >= 16.5 &&
      widths.find(([i]) => i === 7)[1] === 0 &&
-     widths.find(([i]) => i === 3)[1] <= 21 &&
-     widths.find(([i]) => i === 8)[1] <= 21 &&
+     widths.find(([i]) => i === 3)[1] <= 20 &&
+     widths.find(([i]) => i === 8)[1] <= 20 &&
      validCss.includes('.split[data-cols="2"] tbody td { padding: 7px 3px;') &&
      validCss.includes('.split[data-cols="2"] thead th { padding: 6px 3px;') &&
-     validCss.includes('.split[data-cols="2"] tbody td:nth-child(7) { display: none; width: 0; padding: 0; }'),
-    "两栏列宽按可见7列重排合计100数据源归零龄期容纳未来1h13mPRN表头不截断列间距收紧");
+     validCss.includes('.split[data-cols="2"] tbody td:nth-child(7) { display: none; width: 0; padding: 0; }') &&
+     validCss.includes('letter-spacing: .04em;\n  text-align: center;') &&
+     validCss.includes('.split tbody td {\n  padding: 9px 8px;\n  text-align: center;'),
+    "两栏列宽按可见7列重排合计100数据源归零龄期预留未来3h59mPRN表头不截断列间距收紧");
   ok(cfValidJs.includes("const B4_SYS = { GPS: 'b4_gps', BDS: 'b4_bds', GLO: 'b4_glo', GAL: 'b4_gal', QZSS: 'b4_qzss', NAVIC: 'b4_navic' };") &&
      cfValidJs.includes('href="/api/v1/${b4}"') &&
      readFileSync(pub("/index.html"), "utf8").includes('href="/api/v1/b4_qzss"') &&
