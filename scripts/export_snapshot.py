@@ -414,6 +414,195 @@ def write_history_d1(docs: dict[str, dict], opener=urllib.request.urlopen) -> bo
     return True
 
 
+# ---------------------------------------------------------------------------
+# CDDIS 补充源 (GPS/GLONASS 小时文件)
+#
+# BKG 停滞/多节点横跳时 GPS/GLO 靠 CDDIS 小时合并文件保持新鲜:
+#   archive/gnss/data/hourly/YYYY/DDD/hourDDD0.YYn.gz (GPS, RINEX2)
+#   archive/gnss/data/hourly/YYYY/DDD/hourDDD0.YYg.gz (GLO, RINEX2)
+# 每小时更新, 需 Earthdata Bearer 令牌 (GitHub Secrets EARTHDATA_TOKEN,
+# 约 90 天过期需续期)。Galileo/BDS/QZSS/NavIC 无 CDDIS 小时文件,
+# 仍只靠 BKG。补充记录只在历元新于快照现有记录时并入, 只进不退;
+# 令牌缺失/下载/解析失败只警告跳过, 不阻断主同步。
+# ---------------------------------------------------------------------------
+
+CDDIS_HOURLY_TEMPLATE = (
+    "https://cddis.nasa.gov/archive/gnss/data/hourly/{year}/{doy:03d}/"
+    "hour{doy:03d}0.{yy:02d}{ext}.gz")
+GPS_EPOCH = datetime.datetime(1980, 1, 6, tzinfo=datetime.timezone.utc)
+LEAP_SECONDS = 18
+
+
+def _f(field: str) -> float:
+    return float(field.replace("D", "E").replace("d", "E"))
+
+
+def _fields(line: str) -> list[float]:
+    """RINEX2 数据行: 3 空格后 4 个 19 字符字段。"""
+    return [_f(line[3 + 19 * i:3 + 19 * (i + 1)]) for i in range(4)]
+
+
+def _rinex2_records(text: str, stride: int):
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines) and "END OF HEADER" not in lines[i]:
+        i += 1
+    i += 1
+    while i < len(lines):
+        head = lines[i]
+        if len(head) < 22 or not head[:2].strip().isdigit():
+            i += 1
+            continue
+        prn = int(head[:2])
+        yy, mo, dd, hh, mi = (int(head[3:5]), int(head[6:8]),
+                              int(head[9:11]), int(head[12:14]),
+                              int(head[15:17]))
+        sec = _f(head[17:22])
+        epoch = datetime.datetime(
+            2000 + yy, mo, dd, hh, mi, tzinfo=datetime.timezone.utc)
+        epoch_ts = int(epoch.timestamp() + sec)
+        yield prn, epoch_ts, head, lines[i + 1:i + stride]
+        i += stride
+
+
+def parse_cddis_gps(text: str) -> list[dict]:
+    items = []
+    for prn, toc_ts, head, body in _rinex2_records(text, 8):
+        if len(body) < 7:
+            continue
+        af0, af1, af2 = _f(head[22:41]), _f(head[41:60]), _f(head[60:79])
+        iode, crs, delta_n, m0 = _fields(body[0])
+        cuc, e, cus, sqrt_a = _fields(body[1])
+        toe, cic, omega0, cis = _fields(body[2])
+        i0, crc, omega, omega_dot = _fields(body[3])
+        idot, l2_codes, wire_week, l2_pflag = _fields(body[4])
+        ura, health, tgd, iodc = _fields(body[5])
+        aodo = _fields(body[6])[1]
+        week = int((toc_ts - GPS_EPOCH.timestamp()) // 604800)
+        items.append({
+            "sv": f"G{prn:02d}", "sys": "GPS", "prn": prn,
+            "sys_epoch_unix": toc_ts, "epoch_utc": toc_ts - LEAP_SECONDS,
+            "week": week, "toe": toe, "toc": toe, "iode": int(iode),
+            "health": int(health), "source": "CDDIS_hourly",
+            "source_count": 1, "eph_type": "",
+            "params": {
+                "sqrt_a": sqrt_a, "e": e, "i0": i0, "omega0": omega0,
+                "omega": omega, "m0": m0, "delta_n": delta_n,
+                "omega_dot": omega_dot, "idot": idot, "af0": af0,
+                "af1": af1, "af2": af2, "crs": crs, "crc": crc,
+                "cuc": cuc, "cus": cus, "cic": cic, "cis": cis,
+                "health": int(health), "ura": ura,
+                "l2_codes": int(l2_codes), "l2_pflag": int(l2_pflag),
+                "wire_week": int(wire_week) % 1024, "iode": int(iode),
+                "iodc": int(iodc), "aodo": aodo, "tgd": tgd,
+            },
+        })
+    return items
+
+
+def parse_cddis_glo(text: str) -> list[dict]:
+    items = []
+    for prn, epoch_ts, head, body in _rinex2_records(text, 4):
+        if len(body) < 3:
+            continue
+        neg_tau, gamma_n = _f(head[22:41]), _f(head[41:60])
+        pos_x, vel_x, acc_x, health = _fields(body[0])
+        pos_y, vel_y, acc_y, freq_num = _fields(body[1])
+        pos_z, vel_z, acc_z, age_op = _fields(body[2])
+        tb = (epoch_ts + 3 * 3600) % 86400
+        days = (datetime.datetime.fromtimestamp(
+            epoch_ts, datetime.timezone.utc).date()
+            - datetime.date(1996, 1, 1)).days
+        items.append({
+            "sv": f"R{prn:02d}", "sys": "GLO", "prn": prn,
+            "sys_epoch_unix": epoch_ts, "epoch_utc": epoch_ts,
+            "week": None, "toe": None, "toc": None, "iode": None,
+            "health": int(health), "source": "CDDIS_hourly",
+            "source_count": 1, "eph_type": "",
+            "params": {
+                "pos_x": pos_x * 1000, "pos_y": pos_y * 1000,
+                "pos_z": pos_z * 1000, "vel_x": vel_x * 1000,
+                "vel_y": vel_y * 1000, "vel_z": vel_z * 1000,
+                "acc_x": acc_x * 1000, "acc_y": acc_y * 1000,
+                "acc_z": acc_z * 1000, "tau_n": -neg_tau,
+                "gamma_n": gamma_n, "tb": tb, "health": int(health),
+                "freq_num": int(freq_num), "age_op": age_op,
+                "nt": days % 1461 + 1, "n4": days // 1461 + 1, "na": 0,
+            },
+        })
+    return items
+
+
+def cddis_supplement_items(now: float,
+                           opener=urllib.request.urlopen) -> list[dict]:
+    """拉取 CDDIS 当天+昨天 GPS/GLO 小时文件, 每星保留最新一条。"""
+    token = os.environ.get("EARTHDATA_TOKEN", "").strip()
+    if not token:
+        print("[cddis] 未配置 EARTHDATA_TOKEN, 跳过补充源", file=sys.stderr)
+        return []
+    now_dt = datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
+    latest: dict[str, dict] = {}
+    for days_ago in (0, 1):
+        day = now_dt.date() - datetime.timedelta(days=days_ago)
+        doy = day.timetuple().tm_yday
+        for ext, parser in (("n", parse_cddis_gps), ("g", parse_cddis_glo)):
+            url = CDDIS_HOURLY_TEMPLATE.format(
+                year=day.year, doy=doy, yy=day.year % 100, ext=ext)
+            try:
+                req = urllib.request.Request(url, headers={
+                    "User-Agent": "cc-ephemeris-service",
+                    "Authorization": f"Bearer {token}",
+                })
+                with opener(req, timeout=60) as resp:
+                    data = resp.read()
+                text = gzip.decompress(data).decode("utf-8",
+                                                     errors="ignore")
+                for item in parser(text):
+                    prev = latest.get(item["sv"])
+                    if prev is None or item["epoch_utc"] > prev["epoch_utc"]:
+                        latest[item["sv"]] = item
+            except Exception as exc:  # noqa: BLE001 单文件失败跳过
+                print(f"[cddis] 来源跳过 {url}: {exc}", file=sys.stderr)
+    print(f"[cddis] 补充源最新记录 {len(latest)} 颗")
+    return list(latest.values())
+
+
+def merge_cddis_supplement(docs: dict[str, dict], supplement: list[dict],
+                           now: int) -> int:
+    """CDDIS 记录历元新于快照现有记录时并入; 返回并入条数。"""
+    if not supplement:
+        return 0
+    valid_all = docs["valid:all"]
+    thresholds = valid_all["filter"]["stale_seconds_by_system"]
+    by_sv = {item["sv"]: item for item in valid_all["items"]}
+    added = 0
+    for item in supplement:
+        age = now - item["epoch_utc"]
+        if age > thresholds.get(item["sys"], 14400):
+            continue
+        prev = by_sv.get(item["sv"])
+        if prev is not None and prev["epoch_utc"] >= item["epoch_utc"]:
+            continue
+        item = dict(item)
+        item["age_seconds"] = age
+        item["stale"] = False
+        by_sv[item["sv"]] = item
+        added += 1
+    if added:
+        items = sorted(by_sv.values(), key=lambda i: (i["sys"], i["sv"]))
+        valid_all["items"] = items
+        valid_all["count"] = len(items)
+        by_system: dict[str, int] = {}
+        for item in items:
+            by_system[item["sys"]] = by_system.get(item["sys"], 0) + 1
+        docs["health"]["valid_count"] = len(items)
+        docs["health"]["valid_by_system"] = by_system
+        docs["meta"]["valid_count"] = len(items)
+        docs["meta"]["valid_by_system"] = by_system
+    print(f"[cddis] 并入较新记录 {added} 条")
+    return added
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--src", default=os.environ.get("EPH_SRC", "private-src/src"))
@@ -453,6 +642,15 @@ def main() -> int:
                 sync_result["records_inserted"] += \
                     navic_detail["records_inserted"]
         docs = build_snapshot(store, valid_mod, conn, sync_result)
+        # CDDIS GPS/GLO 补充: 历元较新才并入, 失败只警告
+        if not args.skip_sync:
+            try:
+                merge_cddis_supplement(
+                    docs, cddis_supplement_items(time.time()),
+                    int(time.time()))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[cddis] 补充源失败 (不影响主同步): {exc}",
+                      file=sys.stderr)
     finally:
         conn.close()
 
