@@ -110,6 +110,20 @@
         </article>
 
         <article class="api-ep">
+          <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/ephemeris/visible?lat=&amp;lon=</code>
+            <span class="api-actions"><a class="btn-ghost" href="/api/v1/ephemeris/visible?lat=30.578369&amp;lon=104.067219&amp;alt=500" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/ephemeris/visible?lat=30.578369&amp;lon=104.067219&amp;alt=500">复制示例</button></span></div>
+          <p class="api-desc">按观测点经纬度精准筛选可见有效星历：服务端按当前时刻计算每颗卫星位置与观测点方位角/仰角，只返回仰角达到门限的星历，按仰角降序。坐标为 WGS-84 度。</p>
+          <dl class="api-params">
+            <dt>lat / lon</dt><dd>观测点纬度/经度（必填，WGS-84 度）</dd>
+            <dt>alt</dt><dd>观测点高程，米，默认 0</dd>
+            <dt>min_el</dt><dd>仰角门限，度，默认 5</dd>
+            <dt>sys</dt><dd>系统筛选：GPS/BDS/GLO/GAL/QZSS/NAVIC</dd>
+            <dt>at</dt><dd>计算时刻，unix 秒或 ISO 时间，默认当前时刻</dd>
+          </dl>
+          <p class="api-resp"><strong>响应：</strong><code>observer</code> 观测点、<code>count</code> 可见颗数、<code>items</code> 星历记录（同全量字段，另含 <code>az</code> 方位角、<code>el</code> 仰角、<code>distance_km</code> 距离）。<code>/valid/all.json</code> 与分系统接口同样支持带 <code>lat/lon</code> 参数按观测点筛选。</p>
+        </article>
+
+        <article class="api-ep">
           <div class="api-line"><span class="api-method">GET</span><code class="api-path">/valid?download=1</code>
             <span class="api-actions"><a class="btn-ghost" href="/valid?download=1">下载</a><button type="button" class="btn-ghost" data-copy="/valid?download=1">复制</button></span></div>
           <p class="api-desc">下载全量有效星历 JSON 文件（<code>valid_all.json</code>），内容同 <code>/valid/all.json</code>。</p>
