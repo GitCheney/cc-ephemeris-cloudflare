@@ -853,6 +853,131 @@ export default {
   },
 };
 
+
+/* ---- 按观测点筛选可见星历 (orbit.py/cf-shim.js 同算法移植) ---- */
+const ORBIT_MU = { GPS: 3.986005e14, GAL: 3.986004418e14, BDS: 3.986004418e14,
+  QZSS: 3.986004418e14, NAVIC: 3.986004418e14 };
+const OMEGA_E = 7.2921151467e-5;
+const WGS84_A = 6378137.0;
+const WGS84_F = 1 / 298.257223563;
+
+function keplerPositionAt(record, atSysUnix) {
+  const p = record.params, toe = record.toe;
+  const mu = ORBIT_MU[record.sys] || 3.986004418e14;
+  let tk = record.sys_epoch_unix != null
+    ? atSysUnix - record.sys_epoch_unix : atSysUnix % 604800 - toe;
+  tk = ((tk + 302400) % 604800 + 604800) % 604800 - 302400;
+  const a = p.sqrt_a * p.sqrt_a;
+  const n = Math.sqrt(mu / Math.pow(a, 3)) + (p.delta_n || 0);
+  const mk = (p.m0 || 0) + n * tk, e = p.e || 0;
+  let ek = mk;
+  for (let i = 0; i < 20; i++) {
+    const d = (ek - e * Math.sin(ek) - mk) / (1 - e * Math.cos(ek));
+    ek -= d;
+    if (Math.abs(d) < 1e-12) break;
+  }
+  const nu = Math.atan2(Math.sqrt(1 - e * e) * Math.sin(ek), Math.cos(ek) - e);
+  const phi = nu + (p.omega || 0);
+  const s2 = Math.sin(2 * phi), c2 = Math.cos(2 * phi);
+  const u = phi + (p.cus || 0) * s2 + (p.cuc || 0) * c2;
+  const r = a * (1 - e * Math.cos(ek)) + (p.crs || 0) * s2 + (p.crc || 0) * c2;
+  const inc = (p.i0 || 0) + (p.cis || 0) * s2 + (p.cic || 0) * c2 + (p.idot || 0) * tk;
+  const xo = r * Math.cos(u), yo = r * Math.sin(u);
+  const ok = (p.omega0 || 0) + ((p.omega_dot || 0) - OMEGA_E) * tk - OMEGA_E * toe;
+  return [xo * Math.cos(ok) - yo * Math.cos(inc) * Math.sin(ok),
+    xo * Math.sin(ok) + yo * Math.cos(inc) * Math.cos(ok),
+    yo * Math.sin(inc)];
+}
+
+function glonassPositionAt(p, dt) {
+  const mu = 3.986004418e14;
+  const ax0 = p.acc_x || 0, ay0 = p.acc_y || 0, az0 = p.acc_z || 0;
+  let x = p.pos_x, y = p.pos_y, z = p.pos_z;
+  let vx = p.vel_x - OMEGA_E * y, vy = p.vel_y + OMEGA_E * x, vz = p.vel_z;
+  const acc = (px, py, pz) => {
+    const r2 = px * px + py * py + pz * pz;
+    const k = -mu / (r2 * Math.sqrt(r2));
+    return [k * px + ax0, k * py + ay0, k * pz + az0];
+  };
+  const steps = Math.max(1, Math.min(240, Math.ceil(Math.abs(dt) / 60)));
+  const h = dt / steps;
+  for (let s = 0; s < steps; s++) {
+    const k1v = acc(x, y, z), k1x = [vx, vy, vz];
+    const k2v = acc(x + .5*h*k1x[0], y + .5*h*k1x[1], z + .5*h*k1x[2]);
+    const k2x = [vx + .5*h*k1v[0], vy + .5*h*k1v[1], vz + .5*h*k1v[2]];
+    const k3v = acc(x + .5*h*k2x[0], y + .5*h*k2x[1], z + .5*h*k2x[2]);
+    const k3x = [vx + .5*h*k2v[0], vy + .5*h*k2v[1], vz + .5*h*k2v[2]];
+    const k4v = acc(x + h*k3x[0], y + h*k3x[1], z + h*k3x[2]);
+    const k4x = [vx + h*k3v[0], vy + h*k3v[1], vz + h*k3v[2]];
+    x += h*(k1x[0]+2*k2x[0]+2*k3x[0]+k4x[0])/6;
+    y += h*(k1x[1]+2*k2x[1]+2*k3x[1]+k4x[1])/6;
+    z += h*(k1x[2]+2*k2x[2]+2*k3x[2]+k4x[2])/6;
+    vx += h*(k1v[0]+2*k2v[0]+2*k3v[0]+k4v[0])/6;
+    vy += h*(k1v[1]+2*k2v[1]+2*k3v[1]+k4v[1])/6;
+    vz += h*(k1v[2]+2*k2v[2]+2*k3v[2]+k4v[2])/6;
+  }
+  const c = Math.cos(OMEGA_E * dt), sn = Math.sin(OMEGA_E * dt);
+  return [c * x + sn * y, -sn * x + c * y, z];
+}
+
+function satPositionAt(rec, atUtc) {
+  if (rec.sys === "GLO") return glonassPositionAt(rec.params, atUtc - rec.epoch_utc);
+  return keplerPositionAt(rec, atUtc + (rec.sys === "BDS" ? 4 : 18));
+}
+
+function azElDistance(pos, latDeg, lonDeg, altM) {
+  const lat = latDeg * Math.PI / 180, lon = lonDeg * Math.PI / 180;
+  const e2 = WGS84_F * (2 - WGS84_F);
+  const n = WGS84_A / Math.sqrt(1 - e2 * Math.pow(Math.sin(lat), 2));
+  const ox = (n + altM) * Math.cos(lat) * Math.cos(lon);
+  const oy = (n + altM) * Math.cos(lat) * Math.sin(lon);
+  const oz = (n * Math.pow(1 - WGS84_F, 2) + altM) * Math.sin(lat);
+  const dx = pos[0] - ox, dy = pos[1] - oy, dz = pos[2] - oz;
+  const slat = Math.sin(lat), clat = Math.cos(lat);
+  const slon = Math.sin(lon), clon = Math.cos(lon);
+  const e = -slon * dx + clon * dy;
+  const nn = -slat * clon * dx - slat * slon * dy + clat * dz;
+  const u = clat * clon * dx + clat * slon * dy + slat * dz;
+  const rng = Math.sqrt(e * e + nn * nn + u * u);
+  let az = Math.atan2(e, nn) * 180 / Math.PI % 360;
+  if (az < 0) az += 360;
+  const el = Math.asin(Math.max(-1, Math.min(1, u / rng))) * 180 / Math.PI;
+  const r2 = (v) => Math.round(v * 100) / 100;
+  return { az: r2(az), el: r2(el), distance_km: Math.round(rng / 100) / 10 };
+}
+
+// lat/lon 必填 (WGS-84 度); alt 米默认 0; min_el 仰角门限默认 5 度;
+// at 为 unix 秒或 ISO 时间默认当前时刻; sys 可选系统过滤。
+// 返回该观测点仰角 >= min_el 的有效星历 (含 az/el/distance_km), 按仰角降序。
+function visibleEphemeris(doc, q, nowUnix) {
+  const lat = parseFloat(q.get("lat")), lon = parseFloat(q.get("lon"));
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90
+    || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+    return { error: "lat/lon 必填且须为 WGS-84 度: lat∈[-90,90], lon∈[-180,180]" };
+  }
+  const alt = parseFloat(q.get("alt") || "0") || 0;
+  const minEl = q.get("min_el") != null ? parseFloat(q.get("min_el")) : 5;
+  if (!Number.isFinite(minEl) || minEl < -90 || minEl > 90) {
+    return { error: "min_el 须为 [-90,90] 度" };
+  }
+  const at = parseTimeParam(q.get("at")) ?? nowUnix;
+  const sys = normalizeSys(q.get("sys"));
+  const items = [];
+  for (const rec of doc.items) {
+    if (sys && rec.sys !== sys) continue;
+    let ae;
+    try { ae = azElDistance(satPositionAt(rec, at), lat, lon, alt); }
+    catch { continue; }
+    if (ae.el >= minEl) items.push({ ...rec, ...ae });
+  }
+  items.sort((a, b) => b.el - a.el);
+  return {
+    observer: { lat, lon, alt_m: alt }, at, min_el: minEl,
+    generated_at: doc.generated_at, total_valid: doc.items.length,
+    count: items.length, items,
+  };
+}
+
 async function handleRequest(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -919,6 +1044,13 @@ async function handleRequest(request, env) {
       // KV 只存 valid:all（省写入额度），分系统在此内存过滤
       const refreshed = await loadValid(env, nowUnix);
       if (!refreshed) return jsonResponse({ detail: "数据尚未生成" }, 503);
+      if (q.get("lat") != null || q.get("lon") != null) {
+        const scoped = sys === "all" ? refreshed
+          : { ...refreshed, items: refreshed.items.filter((i) => i.sys === sys) };
+        const out = visibleEphemeris(scoped, q, nowUnix);
+        if (out.error) return jsonResponse({ detail: out.error }, 400);
+        return jsonResponse(out);
+      }
       if (sys === "all") return jsonResponse(refreshed);
       const items = refreshed.items.filter((i) => i.sys === sys);
       const secondary = (refreshed.secondary_items || [])
@@ -970,6 +1102,14 @@ async function handleRequest(request, env) {
       const doc = await readDoc(env, "systems");
       if (!doc) return jsonResponse({ detail: "数据尚未生成" }, 503);
       return jsonResponse(doc);
+    }
+
+    if (path === "/api/v1/ephemeris/visible") {
+      const refreshed = await loadValid(env, nowUnix);
+      if (!refreshed) return jsonResponse({ detail: "数据尚未生成" }, 503);
+      const out = visibleEphemeris(refreshed, q, nowUnix);
+      if (out.error) return jsonResponse({ detail: out.error }, 400);
+      return jsonResponse(out);
     }
 
     const detailMatch = path.match(/^\/api\/v1\/ephemeris\/([^/]+)$/);
