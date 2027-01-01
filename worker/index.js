@@ -468,8 +468,9 @@ function b4Glonass(rec) {
   const p = rec.params;
   // valid 文档的 tau_n 已由 record_to_api 取负为 ICD TauN, 与 b4.py 口径一致;
   // tb 入库时已算为 UTC+3 当日秒数 (模 86400); 位置/速度/加速度已转 SI
-  // (m、m/s、m/s^2); NA 在 RINEX 中不存在置 0 (协议示例亦为 0, 与
-  // 四年期内天序号 nt 不是同一字段), N4 为四年周期序号。
+  // (m、m/s、m/s^2); NA 为四年期 (始于闰年1月1日) 内日历天序号,
+  // 与星历 nt 同一计数口径 (ICD: NA 历书日 / NT 星历日), 取 nt;
+  // N4 为始于1996年的四年周期序号。
   return b4Frame(607, {
     iType: 2,
     iPRN: rec.prn,
@@ -485,7 +486,7 @@ function b4Glonass(rec) {
     zdd: p.acc_z ?? null,
     tn: p.tau_n ?? null,
     facc: p.gamma_n ?? null,
-    NA: b4Int(p.na) ?? 0,
+    NA: b4Int(p.nt) ?? b4Int(p.na) ?? 0,
     N4: b4Int(p.n4),
   });
 }
