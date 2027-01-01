@@ -1221,7 +1221,17 @@ async function handleRequest(request, env) {
         b4_qzss: "QZSS", b4_navic: "NAVIC",
       };
       const sys = sysByRoute[b4Match[1]] || normalizeSys(q.get("sys"));
-      const frames = buildB4(refreshed.items, sys, q.get("sv"));
+      let b4Items = refreshed.items;
+      if (q.get("lat") != null || q.get("lon") != null) {
+        // 按观测点经纬度筛选可见星历后生成加注帧 (仰角降序);
+        // 参数同 /api/v1/ephemeris/visible: alt/min_el/at
+        const scoped = sys ? { ...refreshed,
+          items: refreshed.items.filter((i) => i.sys === sys) } : refreshed;
+        const out = visibleEphemeris(scoped, q, nowUnix);
+        if (out.error) return jsonResponse({ detail: out.error }, 400);
+        b4Items = out.items;
+      }
+      const frames = buildB4(b4Items, sys, q.get("sv"));
       const text = frames.join("\n") + (frames.length ? "\n" : "");
       return new Response(text, {
         headers: {
