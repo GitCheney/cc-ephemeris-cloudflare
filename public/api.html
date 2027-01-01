@@ -139,10 +139,11 @@
         <article class="api-ep">
           <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/b4</code>
             <span class="api-actions"><a class="btn-ghost" href="/api/v1/b4?sys=BDS" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/b4?sys=BDS">复制示例</button></span></div>
-          <p class="api-desc">B4 加注帧，可按系统/卫星筛选；不带参数返回六系统全部。</p>
+          <p class="api-desc">B4 加注帧，可按系统/卫星筛选；不带参数返回六系统全部。带 <code>lat/lon</code> 时只生成该观测点可见星历的加注帧（仰角降序），如 <code>/api/v1/b4_gps?lat=30.578369&amp;lon=104.067219</code>。</p>
           <dl class="api-params">
             <dt>sys</dt><dd>系统筛选：GPS/BDS/GLO/GAL/QZSS/NAVIC</dd>
             <dt>sv</dt><dd>卫星编号，如 <code>C07</code></dd>
+            <dt>lat / lon</dt><dd>观测点纬度/经度（WGS-84 度），带此参数只返回该点可见星历的加注帧；可选 <code>alt</code> 高程米、<code>min_el</code> 仰角门限默认 5°、<code>at</code> 计算时刻</dd>
           </dl>
           <p class="api-resp"><strong>响应：</strong>纯文本，一行一帧（<code>FF+长度+命令+JSON</code>）。</p>
         </article>
@@ -157,7 +158,7 @@
         <article class="api-ep">
           <div class="api-line"><span class="api-method">GET</span><code class="api-path">/api/v1/b4_gps · /api/v1/b4_bds · /api/v1/b4_glo · /api/v1/b4_gal · /api/v1/b4_qzss · /api/v1/b4_navic</code>
             <span class="api-actions"><a class="btn-ghost" href="/api/v1/b4_bds" target="_blank" rel="noopener">打开示例</a><button type="button" class="btn-ghost" data-copy="/api/v1/b4_bds">复制示例</button></span></div>
-          <p class="api-desc">按系统取 B4 加注帧：GPS、北斗、GLONASS、Galileo、QZSS、NavIC 各一个固定地址。支持 <code>sv</code> 筛选单星。</p>
+          <p class="api-desc">按系统取 B4 加注帧：GPS、北斗、GLONASS、Galileo、QZSS、NavIC 各一个固定地址。支持 <code>sv</code> 筛选单星，支持 <code>lat/lon</code>（可选 <code>alt/min_el/at</code>）按观测点筛选可见星历。</p>
           <p class="api-resp"><strong>响应：</strong>纯文本，一行一帧。</p>
         </article>
       </section>
