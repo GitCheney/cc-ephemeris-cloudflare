@@ -793,6 +793,23 @@ export default {
         ).catch((err) => {
           console.error("[etag-log] collectEtagChecks failed:", err);
         });
+        // 同步窗口内 (刻钟后 1..6 分钟) 每 20 秒补查两次指纹,
+        // 把源站更新的发现延迟从最坏 60 秒压到 20 秒。补查只做
+        // HEAD (5 秒超时) + 触发判定, 已触发时由窗口状态去重
+        // 直接返回; 全程在 Cron 的 waitUntil 里异步执行, 与页面
+        // 请求是独立调用, 失败只记日志, 不影响网页与旧快照。
+        const offsetMinute = Math.floor((scheduledUnix % 900) / 60);
+        if (offsetMinute >= SYNC_WINDOW_FIRST_MINUTE
+          && offsetMinute < SYNC_WINDOW_FORCE_MINUTE) {
+          for (let i = 0; i < 2; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 20000));
+            const head = await fetchMonitorHeadDetailed(BKG_BRDC_URL)
+              .catch(() => null);
+            await triggerQuarterHourSync(env, head).catch((err) => {
+              console.error("[sync] 20s recheck failed:", err);
+            });
+          }
+        }
       })());
       // 后台自动清理开启时, 随定时任务删除过期访问统计;
       // Cron 每分钟触发, 清理每小时一次足够 (整点后 8 分钟,
