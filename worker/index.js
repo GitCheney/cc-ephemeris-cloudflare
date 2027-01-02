@@ -157,47 +157,12 @@ function refreshValidDoc(doc, nowUnix) {
   };
 }
 
-let receivedCache = { key: "", map: null, at: 0 };
-
 async function loadValid(env, nowUnix) {
   const doc = await readDoc(env, "valid:all");
   if (!doc) return null;
-  const refreshed = refreshValidDoc(doc, nowUnix);
-  // first_seen_at 修正: 快照每轮同步重建, 原值是本轮入库时刻。
-  // D1 历史的 received_at 是该历元首次入库时刻 (INSERT OR IGNORE),
-  // 用它覆盖 first_seen_at; last_seen_at 保留快照值, 即最近一次
-  // 同步确认该星历仍在有效集中的时刻 (页面「接收时间」口径)。
-  try {
-    const all = [...refreshed.items, ...(refreshed.secondary_items || [])];
-    if (all.length && await ensureHistoryTable(env)) {
-      const minEpoch = Math.min(...all.map((it) => it.epoch_utc));
-      // 同一快照内结果不变, isolate 内缓存 60 秒, 减少 D1 读取
-      const cacheKey = `${refreshed.generated_at}|${minEpoch}`;
-      let received;
-      if (receivedCache.key === cacheKey
-          && Date.now() - receivedCache.at < 60000) {
-        received = receivedCache.map;
-      } else {
-        const { results } = await env.DB.prepare(
-          `SELECT sv, eph_type, epoch, received_at FROM ephemeris_history
-           WHERE epoch >= ?`,
-        ).bind(minEpoch).all();
-        received = new Map((results || []).map(
-          (r) => [`${r.sv}|${r.eph_type}|${r.epoch}`, r.received_at],
-        ));
-        receivedCache = { key: cacheKey, map: received, at: Date.now() };
-      }
-      const overlay = (list) => (list || []).map((it) => {
-        const at = received.get(`${it.sv}|${it.eph_type || ""}|${it.epoch_utc}`);
-        if (!at) return it;
-        const iso = new Date(at * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-        return { ...it, first_seen_at: iso };
-      });
-      refreshed.items = overlay(refreshed.items);
-      refreshed.secondary_items = overlay(refreshed.secondary_items);
-    }
-  } catch { /* D1 不可用时保留快照原值 */ }
-  return refreshed;
+  // first_seen_at 由同步脚本写侧继承上一份快照保证真实首次接收,
+  // 读侧纯 KV 读取, 不查 D1 (避免读限额与耦合)
+  return refreshValidDoc(doc, nowUnix);
 }
 
 function normalizeSys(value) {
