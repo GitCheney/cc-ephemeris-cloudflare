@@ -157,6 +157,8 @@ function refreshValidDoc(doc, nowUnix) {
   };
 }
 
+let receivedCache = { key: "", map: null, at: 0 };
+
 async function loadValid(env, nowUnix) {
   const doc = await readDoc(env, "valid:all");
   if (!doc) return null;
@@ -169,13 +171,22 @@ async function loadValid(env, nowUnix) {
     const all = [...refreshed.items, ...(refreshed.secondary_items || [])];
     if (all.length && await ensureHistoryTable(env)) {
       const minEpoch = Math.min(...all.map((it) => it.epoch_utc));
-      const { results } = await env.DB.prepare(
-        `SELECT sv, eph_type, epoch, received_at FROM ephemeris_history
-         WHERE epoch >= ?`,
-      ).bind(minEpoch).all();
-      const received = new Map((results || []).map(
-        (r) => [`${r.sv}|${r.eph_type}|${r.epoch}`, r.received_at],
-      ));
+      // 同一快照内结果不变, isolate 内缓存 60 秒, 减少 D1 读取
+      const cacheKey = `${refreshed.generated_at}|${minEpoch}`;
+      let received;
+      if (receivedCache.key === cacheKey
+          && Date.now() - receivedCache.at < 60000) {
+        received = receivedCache.map;
+      } else {
+        const { results } = await env.DB.prepare(
+          `SELECT sv, eph_type, epoch, received_at FROM ephemeris_history
+           WHERE epoch >= ?`,
+        ).bind(minEpoch).all();
+        received = new Map((results || []).map(
+          (r) => [`${r.sv}|${r.eph_type}|${r.epoch}`, r.received_at],
+        ));
+        receivedCache = { key: cacheKey, map: received, at: Date.now() };
+      }
       const overlay = (list) => (list || []).map((it) => {
         const at = received.get(`${it.sv}|${it.eph_type || ""}|${it.epoch_utc}`);
         if (!at) return it;
