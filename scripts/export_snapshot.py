@@ -246,6 +246,14 @@ def merge_with_previous(docs: dict[str, dict], previous: dict | None,
             key = (item["sv"], item.get("eph_type") or "")
             prev = by_key.get(key)
             if prev is None or item["epoch_utc"] >= prev["epoch_utc"]:
+                # 同历元继承上一份快照的真实首次接收时间, 避免每轮
+                # 同步把 first_seen_at 重置为本轮入库时刻 (写侧统一处理,
+                # Worker 读侧不再查 D1 修正)
+                if (prev is not None
+                        and item["epoch_utc"] == prev["epoch_utc"]
+                        and prev.get("first_seen_at")):
+                    item = dict(item)
+                    item["first_seen_at"] = prev["first_seen_at"]
                 by_key[key] = item
             else:
                 kept += 1
