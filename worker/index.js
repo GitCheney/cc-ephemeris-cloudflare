@@ -279,6 +279,11 @@ async function ensureHistoryTable(env) {
            PRIMARY KEY (sv, eph_type, epoch)
          )`,
       ).run();
+      // loadValid 按 epoch 查 received_at, 无索引会全表扫描烧 D1 读限额
+      await env.DB.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_ephemeris_history_epoch
+         ON ephemeris_history (epoch)`,
+      ).run();
       return true;
     })().catch((e) => { historyReady.delete(env.DB); throw e; }));
   }
