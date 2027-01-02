@@ -160,7 +160,32 @@ function refreshValidDoc(doc, nowUnix) {
 async function loadValid(env, nowUnix) {
   const doc = await readDoc(env, "valid:all");
   if (!doc) return null;
-  return refreshValidDoc(doc, nowUnix);
+  const refreshed = refreshValidDoc(doc, nowUnix);
+  // 接收时间修正: 快照每轮同步重建, first/last_seen_at 都是本轮入库
+  // 时刻, 沿用旧星历时会被刷新掩盖真实新鲜度。D1 历史的 received_at
+  // 是该历元首次入库时刻 (INSERT OR IGNORE), 用它覆盖; 查不到保留原值。
+  try {
+    const all = [...refreshed.items, ...(refreshed.secondary_items || [])];
+    if (all.length && await ensureHistoryTable(env)) {
+      const minEpoch = Math.min(...all.map((it) => it.epoch_utc));
+      const { results } = await env.DB.prepare(
+        `SELECT sv, eph_type, epoch, received_at FROM ephemeris_history
+         WHERE epoch >= ?`,
+      ).bind(minEpoch).all();
+      const received = new Map((results || []).map(
+        (r) => [`${r.sv}|${r.eph_type}|${r.epoch}`, r.received_at],
+      ));
+      const overlay = (list) => (list || []).map((it) => {
+        const at = received.get(`${it.sv}|${it.eph_type || ""}|${it.epoch_utc}`);
+        if (!at) return it;
+        const iso = new Date(at * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+        return { ...it, first_seen_at: iso, last_seen_at: iso };
+      });
+      refreshed.items = overlay(refreshed.items);
+      refreshed.secondary_items = overlay(refreshed.secondary_items);
+    }
+  } catch { /* D1 不可用时保留快照原值 */ }
+  return refreshed;
 }
 
 function normalizeSys(value) {
