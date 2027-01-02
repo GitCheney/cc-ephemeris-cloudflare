@@ -161,9 +161,10 @@ async function loadValid(env, nowUnix) {
   const doc = await readDoc(env, "valid:all");
   if (!doc) return null;
   const refreshed = refreshValidDoc(doc, nowUnix);
-  // 接收时间修正: 快照每轮同步重建, first/last_seen_at 都是本轮入库
-  // 时刻, 沿用旧星历时会被刷新掩盖真实新鲜度。D1 历史的 received_at
-  // 是该历元首次入库时刻 (INSERT OR IGNORE), 用它覆盖; 查不到保留原值。
+  // first_seen_at 修正: 快照每轮同步重建, 原值是本轮入库时刻。
+  // D1 历史的 received_at 是该历元首次入库时刻 (INSERT OR IGNORE),
+  // 用它覆盖 first_seen_at; last_seen_at 保留快照值, 即最近一次
+  // 同步确认该星历仍在有效集中的时刻 (页面「接收时间」口径)。
   try {
     const all = [...refreshed.items, ...(refreshed.secondary_items || [])];
     if (all.length && await ensureHistoryTable(env)) {
@@ -179,7 +180,7 @@ async function loadValid(env, nowUnix) {
         const at = received.get(`${it.sv}|${it.eph_type || ""}|${it.epoch_utc}`);
         if (!at) return it;
         const iso = new Date(at * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-        return { ...it, first_seen_at: iso, last_seen_at: iso };
+        return { ...it, first_seen_at: iso };
       });
       refreshed.items = overlay(refreshed.items);
       refreshed.secondary_items = overlay(refreshed.secondary_items);
